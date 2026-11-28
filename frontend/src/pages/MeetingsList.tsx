@@ -1,21 +1,13 @@
 import React, { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import {
-  AlertCircle,
-  Calendar,
-  Clock,
-  MessagesSquare,
-  Plus,
-  RefreshCw,
-} from 'lucide-react'
+import { AlertCircle, MessagesSquare, Plus, RefreshCw } from 'lucide-react'
 import { fetchMeetings } from '../api/meetings'
+import { MeetingListItem } from '../components/MeetingListItem'
 import { SearchInput } from '../components/ui/Input'
-import { TimeBadge, StatusBadge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
-import { formatMeetingDate, formatMeetingTimeBadge } from '../lib/utils'
-import { Meeting } from '../types/meeting'
+import { isMeetingInProgress } from '../types/meeting'
 
 export const MeetingsList: React.FC = () => {
   const navigate = useNavigate()
@@ -35,9 +27,7 @@ export const MeetingsList: React.FC = () => {
     refetchInterval: (query) => {
       const list = query.state.data
       if (!list) return false
-      const hasActive = list.some(
-        (m) => m.status === 'processing' || m.status === 'transcribing'
-      )
+      const hasActive = list.some((meeting) => isMeetingInProgress(meeting.status))
       return hasActive ? 4000 : false
     },
   })
@@ -49,63 +39,11 @@ export const MeetingsList: React.FC = () => {
     return meetings.filter(
       (m) =>
         m.title.toLowerCase().includes(term) ||
+        (m.summary_preview && m.summary_preview.toLowerCase().includes(term)) ||
         (m.summary?.summary && m.summary.summary.toLowerCase().includes(term)) ||
         (m.summary?.objective && m.summary.objective.toLowerCase().includes(term))
     )
   }, [meetings, searchTerm])
-
-  const renderDescription = (meeting: Meeting) => {
-    if (meeting.summary?.summary) {
-      return meeting.summary.summary
-    }
-    if (meeting.summary?.objective) {
-      return meeting.summary.objective
-    }
-    if (meeting.last_error) {
-      return `Erro: ${meeting.last_error}`
-    }
-    switch (meeting.status) {
-      case 'processing':
-        return 'Gerando resumo e tarefas…'
-      case 'transcribing':
-        return 'Transcrevendo áudio...'
-      case 'audio_uploaded':
-        return 'Áudio pronto para processar.'
-      case 'received':
-        return 'Aguardando envio do áudio.'
-      case 'completed':
-        return 'Transcrição concluída.'
-      default:
-        return 'Resumo indisponível.'
-    }
-  }
-
-  const formatExactDuration = (totalSeconds: number) => {
-    const rounded = Math.max(1, Math.round(totalSeconds))
-    if (rounded < 60) {
-      return `${rounded} ${rounded === 1 ? 'segundo' : 'segundos'}`
-    }
-    const mins = Math.floor(rounded / 60)
-    const secs = rounded % 60
-    if (secs === 0 || mins >= 10) {
-      return `${mins} ${mins === 1 ? 'minuto' : 'minutos'}`
-    }
-    return `${mins}m ${secs}s`
-  }
-
-  const getEstimatedDuration = (meeting: Meeting) => {
-    if (meeting.audio?.duration_seconds && meeting.audio.duration_seconds > 0) {
-      return formatExactDuration(meeting.audio.duration_seconds)
-    }
-    if (meeting.transcript?.segments?.length) {
-      const lastSegment =
-        meeting.transcript.segments[meeting.transcript.segments.length - 1]
-      if (lastSegment?.end_time && lastSegment.end_time > 0) {
-        return formatExactDuration(lastSegment.end_time)
-      }
-    }
-    return '—'
-  }
 
   return (
     <div className="flex-1 px-8 py-10 max-w-5xl mx-auto w-full">
@@ -203,68 +141,14 @@ export const MeetingsList: React.FC = () => {
           )}
         </Card>
       ) : (
-        <Card className="p-3 sm:p-5 divide-y divide-slate-100">
-          {filteredMeetings.map((meeting) => {
-            const timeBadge = formatMeetingTimeBadge(meeting.created_at)
-            const duration = getEstimatedDuration(meeting)
-
-            return (
-              <div
-                key={meeting.id}
-                className="py-4 px-2 sm:px-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 hover:bg-slate-50/60 rounded-xl transition-colors group"
-              >
-                {/* Left section: Time Badge + Info */}
-                <div className="flex items-start sm:items-center gap-4 min-w-0 flex-1">
-                  <TimeBadge time={timeBadge.time} period={timeBadge.period} />
-
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 flex-wrap mb-1">
-                      <h3 className="text-base font-semibold text-ink group-hover:text-primary-btn transition-colors truncate">
-                        {meeting.title}
-                      </h3>
-                      {meeting.status !== 'completed' && (
-                        <StatusBadge status={meeting.status} />
-                      )}
-                    </div>
-
-                    <p className="text-xs sm:text-sm text-muted line-clamp-1">
-                      {renderDescription(meeting)}
-                    </p>
-
-                    <div className="flex items-center gap-3 mt-1.5 text-[11px] text-muted sm:hidden">
-                      <span className="flex items-center gap-1">
-                        <Calendar className="w-3 h-3" />
-                        {formatMeetingDate(meeting.created_at)}
-                      </span>
-                      <span className="flex items-center gap-1">
-                        <Clock className="w-3 h-3" />
-                        {duration}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Right section: Duration + Details button */}
-                <div className="flex items-center justify-between sm:justify-end gap-6 w-full sm:w-auto shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
-                  <div className="text-right hidden sm:block">
-                    <span className="text-[11px] text-muted block leading-none">
-                      Duração
-                    </span>
-                    <span className="text-sm font-medium text-ink mt-1 block">
-                      {duration}
-                    </span>
-                  </div>
-
-                  <Button
-                    onClick={() => navigate(`/meetings/${meeting.id}`)}
-                    className="h-10 px-5 text-sm font-medium shadow-none w-full sm:w-auto"
-                  >
-                    Detalhes
-                  </Button>
-                </div>
-              </div>
-            )
-          })}
+        <Card className="overflow-hidden">
+          <ul className="divide-y divide-subtle-border">
+            {filteredMeetings.map((meeting) => (
+              <li key={meeting.id}>
+                <MeetingListItem meeting={meeting} />
+              </li>
+            ))}
+          </ul>
         </Card>
       )}
     </div>

@@ -7,6 +7,17 @@ export type MeetingStatus =
   | 'completed'
   | 'failed'
 
+export function isMeetingInProgress(status: MeetingStatus) {
+  return status === 'transcribing' || status === 'processing'
+}
+
+export type MeetingSource = 'recording' | 'upload'
+export type MeetingExportStatus = 'synced' | 'pending' | 'failed'
+export type MeetingExports = Record<
+  'obsidian' | 'notion' | 'discord',
+  MeetingExportStatus
+>
+
 export interface AudioMetadata {
   meeting_id: number
   filename: string
@@ -19,6 +30,7 @@ export interface AudioMetadata {
 }
 
 export interface MeetingProcessOptions {
+  source?: MeetingSource
   language?: 'pt' | 'en' | 'es' | 'auto'
   provider?: 'auto' | 'groq' | 'local'
   auto_tasks?: boolean
@@ -82,10 +94,17 @@ export interface Meeting {
   audio: AudioMetadata | null
   transcript: TranscriptResponse | null
   summary?: MeetingSummaryPreview | SummaryResponse | null
+  duration_seconds?: number | null
+  summary_preview?: string | null
+  tasks_count?: number
+  decisions_count?: number
+  exports?: MeetingExports
+  source?: MeetingSource | null
 }
 
 export interface MeetingCreate {
   title: string
+  source?: MeetingSource
 }
 
 export interface MeetingProcessResponse {

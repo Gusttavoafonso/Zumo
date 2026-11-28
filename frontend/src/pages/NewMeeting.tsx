@@ -28,6 +28,7 @@ import { createMeeting, processMeeting, uploadMeetingAudio } from '../api/meetin
 import { useAuth } from '../contexts/AuthContext'
 import { buildFullTranscriptText } from '../lib/liveTranscription'
 import { formatBytes, formatSecondsToTime } from '../lib/utils'
+import type { MeetingSource } from '../types/meeting'
 
 const MAX_FILE_SIZE_BYTES = 250 * 1024 * 1024 // 250MB
 const ALLOWED_EXTENSIONS = ['.mp3', '.m4a', '.wav', '.mp4', '.webm', '.ogg']
@@ -45,9 +46,12 @@ export const NewMeeting: React.FC = () => {
 
   const [title, setTitle] = useState(recordingCtx.title || '')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  const [source, setSource] = useState<MeetingSource>('upload')
   const [fileError, setFileError] = useState<string | null>(null)
   const [isDragging, setIsDragging] = useState(false)
-  const [inputMethod, setInputMethod] = useState<'record' | 'upload'>('record')
+  const [inputMethod, setInputMethod] = useState<'record' | 'upload'>(() =>
+    searchParams.get('tab') === 'upload' ? 'upload' : 'record'
+  )
   const [isOptionsOpen, setIsOptionsOpen] = useState(false)
   const [isTranscriptPreviewOpen, setIsTranscriptPreviewOpen] = useState(true)
   const [copiedTranscript, setCopiedTranscript] = useState(false)
@@ -91,14 +95,18 @@ export const NewMeeting: React.FC = () => {
 
   // Restore recorded audio from global context if user switched tabs/pages
   useEffect(() => {
-    if (recordingCtx.recordedFile && !selectedFile) {
-      validateAndSetFile(recordingCtx.recordedFile)
+    if (
+      searchParams.get('tab') !== 'upload' &&
+      recordingCtx.recordedFile &&
+      !selectedFile
+    ) {
+      validateAndSetFile(recordingCtx.recordedFile, 'recording')
       if (recordingCtx.title && !title) {
         setTitle(recordingCtx.title)
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recordingCtx.recordedFile])
+  }, [recordingCtx.recordedFile, searchParams])
 
   // Create & clean up audio object URL
   useEffect(() => {
@@ -182,7 +190,7 @@ export const NewMeeting: React.FC = () => {
   }
 
   // File validation
-  const validateAndSetFile = (file: File) => {
+  const validateAndSetFile = (file: File, fileSource: MeetingSource) => {
     setFileError(null)
     setErrorMessage(null)
 
@@ -217,6 +225,7 @@ export const NewMeeting: React.FC = () => {
     }
 
     setSelectedFile(file)
+    setSource(fileSource)
     // Reset pipeline state if user changes the file
     setCreatedMeetingId(null)
     setAudioUploaded(false)
@@ -227,7 +236,7 @@ export const NewMeeting: React.FC = () => {
     const file = e.target.files?.[0]
     if (file) {
       recordingCtx.clearLiveTranscription()
-      validateAndSetFile(file)
+      validateAndSetFile(file, 'upload')
     }
   }
 
@@ -247,7 +256,7 @@ export const NewMeeting: React.FC = () => {
     const file = e.dataTransfer.files?.[0]
     if (file) {
       recordingCtx.clearLiveTranscription()
-      validateAndSetFile(file)
+      validateAndSetFile(file, 'upload')
     }
   }
 
@@ -302,7 +311,7 @@ export const NewMeeting: React.FC = () => {
       try {
         setCurrentStep('creating')
         setFailedStep(null)
-        const newMeeting = await createMeeting({ title: title.trim() })
+        const newMeeting = await createMeeting({ title: title.trim(), source })
         meetingId = newMeeting.id
         setCreatedMeetingId(meetingId)
       } catch (err) {
@@ -341,6 +350,7 @@ export const NewMeeting: React.FC = () => {
       setCurrentStep('processing')
       setFailedStep(null)
       await processMeeting(meetingId, {
+        source,
         language: recordingCtx.options.language,
         provider: recordingCtx.options.provider,
         auto_tasks: recordingCtx.options.autoTasks,
@@ -467,7 +477,7 @@ export const NewMeeting: React.FC = () => {
             userId={currentUser?.id || 1}
             onRecordingComplete={(file, durationMs) => {
               recordingCtx.setRecordingData(file, durationMs, title || file.name)
-              validateAndSetFile(file)
+              validateAndSetFile(file, 'recording')
             }}
             disabled={currentStep !== 'idle' && currentStep !== 'failed'}
           />

@@ -66,7 +66,7 @@ class FakeLLM:
         return self.response or ""
 
 
-def _noop_dispatcher(_meeting_id: int, _background_tasks=None) -> None:
+def _noop_dispatcher(_meeting_id: int, _background_tasks=None, **_options) -> None:
     return None
 
 
@@ -98,16 +98,18 @@ def storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 # Helpers
 
 
-def _create_meeting(client: TestClient, title: str = "Reunião de status") -> int:
-    response = client.post("/meetings", json={"title": title})
+def _create_meeting(
+    client: TestClient, title: str = "Reunião de status", *, source: str | None = None
+) -> int:
+    response = client.post("/meetings", json={"title": title, "source": source})
     assert response.status_code == 201
     return response.json()["id"]
 
 
 def _create_meeting_with_audio(
-    client: TestClient, title: str = "Reunião de status"
+    client: TestClient, title: str = "Reunião de status", *, source: str | None = None
 ) -> int:
-    meeting_id = _create_meeting(client, title)
+    meeting_id = _create_meeting(client, title, source=source)
     response = client.post(
         f"/meetings/{meeting_id}/audio",
         files={"file": ("audio.mp3", io.BytesIO(b"audio-bytes"), "audio/mpeg")},
@@ -231,6 +233,30 @@ def test_process_reserves_processing_state_and_start_time(
     assert MeetingStatus(row.status) == MeetingStatus.PROCESSING
     assert row.processing_started_at is not None
     assert row.processing_completed_at is None
+
+
+def test_recording_source_survives_processing_without_source(
+    client: TestClient, db_session: Session
+) -> None:
+    meeting_id = _create_meeting_with_audio(client, source="recording")
+    assert client.get(f"/meetings/{meeting_id}").json()["source"] == "recording"
+
+    response = client.post(f"/meetings/{meeting_id}/process", json={"language": "pt"})
+
+    assert response.status_code == 202
+    meeting = db_session.get(Meeting, meeting_id)
+    assert meeting is not None
+    assert meeting.processing_options == {"source": "recording", "language": "pt"}
+    assert client.get(f"/meetings/{meeting_id}").json()["source"] == "recording"
+
+
+def test_process_persists_source_for_existing_meeting(client: TestClient) -> None:
+    meeting_id = _create_meeting_with_audio(client)
+    assert client.post(
+        f"/meetings/{meeting_id}/process", json={"source": "recording"}
+    ).status_code == 202
+
+    assert client.get(f"/meetings/{meeting_id}").json()["source"] == "recording"
 
 
 def test_status_is_processing_while_worker_runs_and_completed_after(

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import io
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from app.api.v1.meetings import get_audio_storage_service
 from app.main import app
 from app.models.audio_file import AudioFile
+from app.models.integration_delivery import IntegrationDelivery
 from app.models.meeting import Meeting
 from app.models.meeting_status import MeetingStatus
 from app.models.summary import Summary
@@ -23,12 +24,16 @@ def test_list_meetings_includes_summary_preview_and_omits_transcript(
 ) -> None:
     alice_client, alice = make_auth_client(email="alice_list@example.com", name="Alice")
     meeting = Meeting(
-        title="Com Resumo", user_id=alice.id, status=MeetingStatus.COMPLETED
+        title="alinhamento_time-sprint.WAV",
+        user_id=alice.id,
+        status=MeetingStatus.COMPLETED,
+        processing_options={"source": "recording"},
     )
     db_session.add(meeting)
     db_session.commit()
     db_session.refresh(meeting)
 
+    full_summary = "Resumo executivo da sprint. " * 12
     transcript = Transcript(meeting_id=meeting.id, content="Olá mundo")
     db_session.add(transcript)
     db_session.flush()
@@ -41,10 +46,30 @@ def test_list_meetings_includes_summary_preview_and_omits_transcript(
         Summary(
             meeting_id=meeting.id,
             objective="Alinhar sprint",
-            summary="Resumo executivo da sprint.",
+            summary=full_summary,
+            decisions=["Aprovar plano", "Manter prazo"],
         )
     )
     db_session.add(Task(meeting_id=meeting.id, position=0, description="Revisar PR"))
+    db_session.add(
+        AudioFile(
+            meeting_id=meeting.id,
+            filename="audio.wav",
+            original_filename="alinhamento_time-sprint.WAV",
+            file_path="audio.wav",
+            file_size_bytes=100,
+            content_type="audio/wav",
+            duration_seconds=95.5,
+        )
+    )
+    db_session.add_all(
+        IntegrationDelivery(meeting_id=meeting.id, provider=provider, status=state)
+        for provider, state in (
+            ("obsidian", "success"),
+            ("notion", "running"),
+            ("discord", "failed"),
+        )
+    )
     db_session.commit()
 
     list_res = alice_client.get("/meetings")
@@ -52,9 +77,22 @@ def test_list_meetings_includes_summary_preview_and_omits_transcript(
     items = list_res.json()
     assert len(items) == 1
     assert items[0]["transcript"] is None
+    assert items[0]["title"] == "Alinhamento time sprint"
+    assert items[0]["source"] == "recording"
+    assert items[0]["duration_seconds"] == 95.5
+    assert items[0]["tasks_count"] == 1
+    assert items[0]["decisions_count"] == 2
+    assert len(items[0]["summary_preview"]) <= 160
+    assert items[0]["summary_preview"].endswith("…")
+    assert full_summary.startswith(items[0]["summary_preview"][:-1])
+    assert items[0]["exports"] == {
+        "obsidian": "synced",
+        "notion": "pending",
+        "discord": "failed",
+    }
     assert items[0]["summary"] == {
         "objective": "Alinhar sprint",
-        "summary": "Resumo executivo da sprint.",
+        "summary": full_summary,
         "tasks_count": 1,
     }
 
@@ -74,11 +112,25 @@ def test_meetings_stats_and_tasks_isolated_per_user(
     )
     bob_client, bob = make_auth_client(email="bob_stats@example.com", name="Bob")
 
-    m1 = Meeting(title="M1", user_id=alice.id, status=MeetingStatus.COMPLETED)
-    m2 = Meeting(title="M2", user_id=alice.id, status=MeetingStatus.PROCESSING)
-    m3 = Meeting(title="M3", user_id=alice.id, status=MeetingStatus.FAILED)
+    old = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    recent = datetime(2026, 2, 1, tzinfo=timezone.utc)
+    m1 = Meeting(
+        title="M1", user_id=alice.id, status=MeetingStatus.COMPLETED, created_at=recent
+    )
+    m2 = Meeting(
+        title="M2", user_id=alice.id, status=MeetingStatus.PROCESSING, created_at=old
+    )
+    m3 = Meeting(
+        title="M3", user_id=alice.id, status=MeetingStatus.FAILED, created_at=old
+    )
+    m4 = Meeting(
+        title="M4",
+        user_id=alice.id,
+        status=MeetingStatus.TRANSCRIBING,
+        created_at=old,
+    )
     m_bob = Meeting(title="Bob", user_id=bob.id, status=MeetingStatus.COMPLETED)
-    db_session.add_all([m1, m2, m3, m_bob])
+    db_session.add_all([m1, m2, m3, m4, m_bob])
     db_session.commit()
 
     db_session.add_all(
@@ -130,13 +182,20 @@ def test_meetings_stats_and_tasks_isolated_per_user(
     stats_res = alice_client.get("/meetings/stats")
     assert stats_res.status_code == 200
     stats = stats_res.json()
-    assert stats["total_meetings"] == 3
+    assert stats["total_meetings"] == 4
     assert stats["completed_meetings"] == 1
-    assert stats["processing_meetings"] == 1
+    assert stats["processing_meetings"] == 2
     assert stats["failed_meetings"] == 1
     assert stats["total_audio_seconds"] == 180.5
     assert stats["total_tasks"] == 2
-    assert len(stats["recent_meetings"]) == 3
+    expected_order = [m4.id, m2.id, m3.id, m1.id]
+    assert [row["id"] for row in stats["recent_meetings"]] == expected_order
+    meetings = alice_client.get("/meetings").json()
+    assert [row["id"] for row in meetings] == expected_order
+    assert meetings[-1]["source"] == "upload"
+    assert meetings[-1]["exports"] == dict.fromkeys(
+        ("obsidian", "notion", "discord"), "pending"
+    )
 
     tasks_res = alice_client.get("/meetings/tasks")
     assert tasks_res.status_code == 200
