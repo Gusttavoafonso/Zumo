@@ -7,7 +7,8 @@ import {
   AudioLines,
   Settings,
   Plus,
-  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react'
 import { ZumoLogo } from '../components/ZumoLogo'
 import { Button } from '../components/ui/Button'
@@ -167,7 +168,18 @@ export const Sidebar: React.FC = () => {
             onClick={() => setExpanded((current) => !current)}
             className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-ink-light hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand motion-safe:transition-colors"
           >
-            <Menu aria-hidden="true" className="h-4 w-4" />
+            <span className="t-icon-swap h-4 w-4">
+              <PanelLeftClose
+                aria-hidden="true"
+                data-active={expanded}
+                className="t-icon h-4 w-4"
+              />
+              <PanelLeftOpen
+                aria-hidden="true"
+                data-active={!expanded}
+                className="t-icon h-4 w-4"
+              />
+            </span>
           </button>
         }
       />

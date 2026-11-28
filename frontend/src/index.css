@@ -152,6 +152,39 @@
   }
 }
 
+.t-icon-swap {
+  --icon-swap-dur: 250ms;
+  --icon-swap-blur: 2px;
+  --icon-swap-start-scale: 0.25;
+  --icon-swap-ease: ease-in-out;
+
+  display: grid;
+  pointer-events: none;
+}
+
+.t-icon-swap > .t-icon {
+  grid-area: 1 / 1;
+  opacity: 0;
+}
+
+.t-icon-swap > .t-icon[data-active='true'] {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .t-icon-swap > .t-icon {
+    transition:
+      opacity var(--icon-swap-dur) var(--icon-swap-ease),
+      filter var(--icon-swap-dur) var(--icon-swap-ease),
+      transform var(--icon-swap-dur) var(--icon-swap-ease);
+  }
+
+  .t-icon-swap > .t-icon[data-active='false'] {
+    filter: blur(var(--icon-swap-blur));
+    transform: scale(var(--icon-swap-start-scale));
+  }
+}
+
 /* Custom scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
