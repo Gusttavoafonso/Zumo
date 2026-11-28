@@ -13,6 +13,7 @@ import {
 import { ZumoLogo } from '../components/ZumoLogo'
 import { Button } from '../components/ui/Button'
 import { SlidingNav } from '../components/ui/SlidingNav'
+import { Tooltip } from '../components/ui/Tooltip'
 import { cn } from '../lib/utils'
 
 interface NavItem {
@@ -65,47 +66,54 @@ export const AppNavigation: React.FC<AppNavigationProps> = ({
           compact ? 'flex-col' : 'justify-between'
         )}
       >
-        <Link
-          to="/dashboard"
-          onClick={handleLinkClick}
-          aria-label="Zumo, Dashboard"
-          title={compact ? 'Zumo, Dashboard' : undefined}
-          className="min-w-0 rounded-md hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand motion-safe:transition-opacity"
-        >
-          {compact ? (
-            <img
-              src={import.meta.env.BASE_URL + 'zumo-favicon.png'}
-              alt=""
-              width={601}
-              height={590}
-              className="block h-7 w-auto"
-            />
-          ) : (
-            <ZumoLogo size="sm" alt="" />
-          )}
-        </Link>
+        <Tooltip label="Zumo, Dashboard" enabled={compact}>
+          <Link
+            to="/dashboard"
+            onClick={handleLinkClick}
+            aria-label="Zumo, Dashboard"
+            className={cn(
+              'min-w-0 rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
+              compact
+                ? 'hover:[&>img]:opacity-90 motion-safe:[&>img]:transition-opacity'
+                : 'hover:opacity-90 motion-safe:transition-opacity'
+            )}
+          >
+            {compact ? (
+              <img
+                src={import.meta.env.BASE_URL + 'zumo-favicon.png'}
+                alt=""
+                width={601}
+                height={590}
+                className="block h-7 w-auto"
+              />
+            ) : (
+              <ZumoLogo size="sm" alt="" />
+            )}
+          </Link>
+        </Tooltip>
         {headerAction}
       </div>
 
       {/* Main Action Button */}
       <div className="mb-4">
-        <Button
-          onClick={() => {
-            navigate('/meetings/new')
-            onNavigate?.()
-          }}
-          aria-label={compact ? 'Nova Reunião' : undefined}
-          title={compact ? 'Nova Reunião' : undefined}
-          leftIcon={
-            <Plus aria-hidden="true" className="h-3.5 w-3.5 shrink-0 stroke-[2.5]" />
-          }
-          className={cn(
-            'h-9 w-full justify-center text-xs font-semibold shadow-sm',
-            compact ? 'gap-0 px-0' : 'px-2 [&>span]:truncate'
-          )}
-        >
-          {compact ? null : 'Nova Reunião'}
-        </Button>
+        <Tooltip label="Nova Reunião" enabled={compact}>
+          <Button
+            onClick={() => {
+              navigate('/meetings/new')
+              onNavigate?.()
+            }}
+            aria-label={compact ? 'Nova Reunião' : undefined}
+            leftIcon={
+              <Plus aria-hidden="true" className="h-3.5 w-3.5 shrink-0 stroke-[2.5]" />
+            }
+            className={cn(
+              'h-9 w-full justify-center text-xs font-semibold shadow-sm',
+              compact ? 'gap-0 px-0' : 'px-2 [&>span]:truncate'
+            )}
+          >
+            {compact ? null : 'Nova Reunião'}
+          </Button>
+        </Tooltip>
       </div>
 
       {/* Navigation Links */}
@@ -118,24 +126,25 @@ export const AppNavigation: React.FC<AppNavigationProps> = ({
         {navItems.map((item) => {
           const Icon = item.icon
           return (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              onClick={handleLinkClick}
-              title={compact ? item.name : undefined}
-              className={({ isActive }) =>
-                cn(
-                  'flex items-center rounded-xl py-2 text-[13px] font-semibold motion-safe:transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-btn',
-                  compact ? 'justify-center' : 'gap-3 px-3',
-                  isActive
-                    ? 'text-brand-dark hover:bg-brand/5 active:bg-brand/10'
-                    : 'text-ink-light hover:text-ink hover:bg-slate-200/50 active:bg-surface-hover'
-                )
-              }
-            >
-              <Icon aria-hidden="true" className="h-4 w-4 shrink-0 stroke-[2]" />
-              <span className={compact ? 'sr-only' : 'truncate'}>{item.name}</span>
-            </NavLink>
+            <Tooltip key={item.to} label={item.name} enabled={compact}>
+              <NavLink
+                to={item.to}
+                onClick={handleLinkClick}
+                aria-label={compact ? item.name : undefined}
+                className={({ isActive }) =>
+                  cn(
+                    'flex items-center rounded-xl py-2 text-[13px] font-semibold motion-safe:transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-btn',
+                    compact ? 'justify-center' : 'gap-3 px-3',
+                    isActive
+                      ? 'text-brand-dark hover:bg-brand/5 active:bg-brand/10'
+                      : 'text-ink-light hover:text-ink hover:bg-slate-200/50 active:bg-surface-hover'
+                  )
+                }
+              >
+                <Icon aria-hidden="true" className="h-4 w-4 shrink-0 stroke-[2]" />
+                <span className={compact ? 'sr-only' : 'truncate'}>{item.name}</span>
+              </NavLink>
+            </Tooltip>
           )
         })}
       </SlidingNav>
@@ -152,35 +161,36 @@ export const Sidebar: React.FC = () => {
     <aside
       id={sidebarId}
       className={cn(
-        'hidden min-h-screen shrink-0 select-none flex-col border-r border-[#DCE2FB] bg-surface px-3.5 py-4 motion-safe:transition-[width] motion-safe:duration-200 motion-safe:ease-out md:flex',
+        'relative z-10 hidden min-h-screen shrink-0 select-none flex-col border-r border-[#DCE2FB] bg-surface px-3.5 py-4 motion-safe:transition-[width] motion-safe:duration-200 motion-safe:ease-out md:flex',
         expanded ? 'w-56' : 'w-16'
       )}
     >
       <AppNavigation
         compact={!expanded}
         headerAction={
-          <button
-            type="button"
-            aria-label={toggleLabel}
-            title={toggleLabel}
-            aria-expanded={expanded}
-            aria-controls={sidebarId}
-            onClick={() => setExpanded((current) => !current)}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-ink-light hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand motion-safe:transition-colors"
-          >
-            <span className="t-icon-swap h-4 w-4">
-              <PanelLeftClose
-                aria-hidden="true"
-                data-active={expanded}
-                className="t-icon h-4 w-4"
-              />
-              <PanelLeftOpen
-                aria-hidden="true"
-                data-active={!expanded}
-                className="t-icon h-4 w-4"
-              />
-            </span>
-          </button>
+          <Tooltip label={toggleLabel}>
+            <button
+              type="button"
+              aria-label={toggleLabel}
+              aria-expanded={expanded}
+              aria-controls={sidebarId}
+              onClick={() => setExpanded((current) => !current)}
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-ink-light hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand motion-safe:transition-colors"
+            >
+              <span className="t-icon-swap h-4 w-4">
+                <PanelLeftClose
+                  aria-hidden="true"
+                  data-active={expanded}
+                  className="t-icon h-4 w-4"
+                />
+                <PanelLeftOpen
+                  aria-hidden="true"
+                  data-active={!expanded}
+                  className="t-icon h-4 w-4"
+                />
+              </span>
+            </button>
+          </Tooltip>
         }
       />
     </aside>
