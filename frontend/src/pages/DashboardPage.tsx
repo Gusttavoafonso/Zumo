@@ -14,16 +14,22 @@ import { fetchMeetingStats } from '../api/meetings'
 import { StatusBadge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
+import { CountUp } from '../components/ui/CountUp'
 import { formatMeetingDate } from '../lib/utils'
 
-function formatTotalDuration(totalSeconds: number): string {
-  if (!totalSeconds || totalSeconds <= 0) return '0h'
-  const hours = totalSeconds / 3600
-  if (hours >= 1) {
-    return `${hours.toFixed(1)}h`
-  }
-  const minutes = Math.max(1, Math.round(totalSeconds / 60))
-  return `${minutes} min`
+const formatHourNumber = new Intl.NumberFormat('pt-BR', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+}).format
+const formatMinuteNumber = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 })
+  .format
+
+function formatAudioHours(seconds: number) {
+  return seconds === 0 ? '0h' : `${formatHourNumber(seconds / 3600)}h`
+}
+
+function formatAudioMinutes(seconds: number) {
+  return `${formatMinuteNumber(seconds / 60)} min`
 }
 
 export const DashboardPage: React.FC = () => {
@@ -37,6 +43,8 @@ export const DashboardPage: React.FC = () => {
     queryFn: fetchMeetingStats,
     staleTime: 15_000,
   })
+  const audioSeconds = Math.max(0, stats?.total_audio_seconds ?? 0)
+  const audioInHours = audioSeconds === 0 || audioSeconds >= 3600
 
   return (
     <div className="flex-1 px-8 py-10 max-w-5xl mx-auto w-full">
@@ -57,7 +65,7 @@ export const DashboardPage: React.FC = () => {
             Reuniões Concluídas
           </p>
           <p className="text-3xl font-bold font-sans text-ink">
-            {isLoading ? '--' : (stats?.completed_meetings ?? 0)}
+            {stats ? <CountUp value={stats.completed_meetings} /> : '--'}
           </p>
           {stats && (
             <p className="text-xs text-muted mt-1">
@@ -74,7 +82,14 @@ export const DashboardPage: React.FC = () => {
             Tempo de áudio enviado
           </p>
           <p className="text-3xl font-bold font-sans text-ink">
-            {isLoading ? '--' : formatTotalDuration(stats?.total_audio_seconds ?? 0)}
+            {stats ? (
+              <CountUp
+                value={audioInHours ? audioSeconds : Math.max(60, audioSeconds)}
+                formatValue={audioInHours ? formatAudioHours : formatAudioMinutes}
+              />
+            ) : (
+              '--'
+            )}
           </p>
         </Card>
 
@@ -83,7 +98,7 @@ export const DashboardPage: React.FC = () => {
             Tarefas Extraídas
           </p>
           <p className="text-3xl font-bold font-sans text-ink">
-            {isLoading ? '--' : (stats?.total_tasks ?? 0)}
+            {stats ? <CountUp value={stats.total_tasks} /> : '--'}
           </p>
         </Card>
       </div>
