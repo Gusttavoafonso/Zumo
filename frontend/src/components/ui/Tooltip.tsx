@@ -9,18 +9,29 @@ type TooltipTrigger = HTMLAttributes<HTMLElement> & {
 interface TooltipProps {
   label: string
   enabled?: boolean
+  suppressHover?: boolean
   children: ReactElement<TooltipTrigger>
 }
 
 const hoverDelay = 600
 
 /** Describes an existing named control without wrapping its DOM element. */
-export function Tooltip({ label, enabled = true, children }: TooltipProps) {
+export function Tooltip({
+  label,
+  enabled = true,
+  suppressHover = false,
+  children,
+}: TooltipProps) {
   const id = useId()
   const timer = useRef<number>()
   const hovered = useRef(false)
   const focused = useRef(false)
-  const [open, setOpen] = useState(false)
+  const suppressUntilExit = useRef(false)
+  const [visibility, setVisibility] = useState<
+    'closed' | 'hover' | 'focus' | 'dismissed'
+  >('closed')
+  const open = visibility === 'focus' || (visibility === 'hover' && !suppressHover)
+  const instantClose = visibility === 'dismissed' || (suppressHover && !open)
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
 
@@ -29,8 +40,16 @@ export function Tooltip({ label, enabled = true, children }: TooltipProps) {
     window.clearTimeout(timer.current)
     hovered.current = false
     focused.current = false
-    setOpen(false)
+    suppressUntilExit.current = false
+    setVisibility('closed')
   }, [enabled])
+
+  useEffect(() => {
+    if (!suppressHover) return
+    window.clearTimeout(timer.current)
+    hovered.current = false
+    setVisibility((current) => (current === 'hover' ? 'dismissed' : current))
+  }, [suppressHover])
 
   useEffect(() => {
     if (!enabled || !open) return
@@ -38,7 +57,7 @@ export function Tooltip({ label, enabled = true, children }: TooltipProps) {
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       window.clearTimeout(timer.current)
-      setOpen(false)
+      setVisibility('closed')
     }
     document.addEventListener('keydown', handleEscape)
     return () => document.removeEventListener('keydown', handleEscape)
@@ -47,6 +66,17 @@ export function Tooltip({ label, enabled = true, children }: TooltipProps) {
   if (!enabled) return children
 
   const trigger = children.props
+  const dismiss = () => {
+    window.clearTimeout(timer.current)
+    hovered.current = false
+    focused.current = false
+    suppressUntilExit.current = true
+    setVisibility('dismissed')
+  }
+  const closeOnExit = () => {
+    setVisibility((current) => (current === 'dismissed' ? current : 'closed'))
+  }
+
   return cloneElement(
     children,
     {
@@ -54,39 +84,50 @@ export function Tooltip({ label, enabled = true, children }: TooltipProps) {
         ? [trigger['aria-describedby'], id].filter(Boolean).join(' ')
         : trigger['aria-describedby'],
       'data-tooltip-trigger': '',
+      onPointerDown: (event) => {
+        if (event.button === 0) dismiss()
+        trigger.onPointerDown?.(event)
+      },
       onPointerEnter: (event) => {
         trigger.onPointerEnter?.(event)
-        if (event.pointerType === 'touch') return
+        if (event.pointerType === 'touch' || suppressHover || suppressUntilExit.current)
+          return
 
         hovered.current = true
         if (open) return
         window.clearTimeout(timer.current)
-        timer.current = window.setTimeout(() => setOpen(true), hoverDelay)
+        timer.current = window.setTimeout(() => setVisibility('hover'), hoverDelay)
       },
       onPointerLeave: (event) => {
         trigger.onPointerLeave?.(event)
         if (event.pointerType === 'touch') return
 
+        suppressUntilExit.current = false
         hovered.current = false
         window.clearTimeout(timer.current)
-        if (!focused.current) setOpen(false)
+        if (!focused.current) closeOnExit()
       },
       onFocus: (event) => {
         trigger.onFocus?.(event)
-        if (!event.currentTarget.matches(':focus-visible')) return
+        if (suppressUntilExit.current || !event.currentTarget.matches(':focus-visible'))
+          return
 
         focused.current = true
         window.clearTimeout(timer.current)
-        setOpen(true)
+        setVisibility('focus')
       },
       onBlur: (event) => {
         trigger.onBlur?.(event)
+        suppressUntilExit.current = false
         focused.current = false
-        if (!hovered.current) setOpen(false)
+        if (hovered.current && !suppressHover) {
+          setVisibility((current) => (current === 'focus' ? 'hover' : current))
+        } else {
+          closeOnExit()
+        }
       },
       onClick: (event) => {
-        window.clearTimeout(timer.current)
-        setOpen(false)
+        dismiss()
         trigger.onClick?.(event)
       },
     },
@@ -94,14 +135,15 @@ export function Tooltip({ label, enabled = true, children }: TooltipProps) {
     <span
       id={id}
       role="tooltip"
-      className="ui-tooltip"
+      className={instantClose ? 'ui-tooltip !transition-none' : 'ui-tooltip'}
       data-open={open}
+      onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => {
         event.preventDefault()
         event.stopPropagation()
       }}
     >
-      <span className="ui-tooltip-label rounded-lg bg-ink px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm">
+      <span className="ui-tooltip-label rounded-lg border border-subtle-border bg-surface px-2.5 py-1.5 text-xs font-semibold text-ink shadow-card">
         {label}
       </span>
     </span>
