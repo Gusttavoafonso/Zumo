@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react'
+import React, { useId, useRef, useState } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutGrid,
@@ -33,12 +33,14 @@ const navItems: NavItem[] = [
 interface AppNavigationProps {
   onNavigate?: () => void
   compact?: boolean
+  suppressTooltipHover?: boolean
   headerAction?: React.ReactNode
 }
 
 export const AppNavigation: React.FC<AppNavigationProps> = ({
   onNavigate,
   compact = false,
+  suppressTooltipHover,
   headerAction,
 }) => {
   const navigate = useNavigate()
@@ -66,7 +68,11 @@ export const AppNavigation: React.FC<AppNavigationProps> = ({
           compact ? 'flex-col' : 'justify-between'
         )}
       >
-        <Tooltip label="Zumo, Dashboard" enabled={compact}>
+        <Tooltip
+          label="Zumo, Dashboard"
+          enabled={compact}
+          suppressHover={suppressTooltipHover}
+        >
           <Link
             to="/dashboard"
             onClick={handleLinkClick}
@@ -96,7 +102,11 @@ export const AppNavigation: React.FC<AppNavigationProps> = ({
 
       {/* Main Action Button */}
       <div className="mb-4">
-        <Tooltip label="Nova Reunião" enabled={compact}>
+        <Tooltip
+          label="Nova Reunião"
+          enabled={compact}
+          suppressHover={suppressTooltipHover}
+        >
           <Button
             onClick={() => {
               navigate('/meetings/new')
@@ -126,7 +136,12 @@ export const AppNavigation: React.FC<AppNavigationProps> = ({
         {navItems.map((item) => {
           const Icon = item.icon
           return (
-            <Tooltip key={item.to} label={item.name} enabled={compact}>
+            <Tooltip
+              key={item.to}
+              label={item.name}
+              enabled={compact}
+              suppressHover={suppressTooltipHover}
+            >
               <NavLink
                 to={item.to}
                 onClick={handleLinkClick}
@@ -155,11 +170,22 @@ export const AppNavigation: React.FC<AppNavigationProps> = ({
 export const Sidebar: React.FC = () => {
   const sidebarId = useId()
   const [expanded, setExpanded] = useState(true)
+  const [suppressTooltipHover, setSuppressTooltipHover] = useState(false)
+  const pointerInside = useRef(false)
   const toggleLabel = expanded ? 'Recolher barra lateral' : 'Expandir barra lateral'
 
   return (
     <aside
       id={sidebarId}
+      onPointerEnter={(event) => {
+        if (event.pointerType !== 'touch') pointerInside.current = true
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType === 'touch') return
+
+        pointerInside.current = false
+        setSuppressTooltipHover(false)
+      }}
       className={cn(
         'relative z-10 hidden min-h-screen shrink-0 select-none flex-col border-r border-[#DCE2FB] bg-surface px-3.5 py-4 motion-safe:transition-[width] motion-safe:duration-200 motion-safe:ease-out md:flex',
         expanded ? 'w-56' : 'w-16'
@@ -167,14 +193,18 @@ export const Sidebar: React.FC = () => {
     >
       <AppNavigation
         compact={!expanded}
+        suppressTooltipHover={suppressTooltipHover}
         headerAction={
-          <Tooltip label={toggleLabel}>
+          <Tooltip label={toggleLabel} suppressHover={suppressTooltipHover}>
             <button
               type="button"
               aria-label={toggleLabel}
               aria-expanded={expanded}
               aria-controls={sidebarId}
-              onClick={() => setExpanded((current) => !current)}
+              onClick={() => {
+                setSuppressTooltipHover(pointerInside.current)
+                setExpanded((current) => !current)
+              }}
               className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-ink-light hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand motion-safe:transition-colors"
             >
               <span className="t-icon-swap h-4 w-4">
