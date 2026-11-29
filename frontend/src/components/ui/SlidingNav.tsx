@@ -3,33 +3,40 @@ import { cn } from '../../lib/utils'
 
 interface SlidingNavProps {
   label: string
-  /** Location key that changes whenever the current link may change. */
+  /** Key that changes whenever the active item may change. */
   locationKey: string
+  variant?: 'links' | 'tabs'
   className?: string
   indicatorClassName?: string
   children: ReactNode
 }
 
-/** Position a shared background under the direct link marked with aria-current. */
+/** Position a shared background under the active direct child. */
 export function SlidingNav({
   label,
   locationKey,
+  variant = 'links',
   className,
   indicatorClassName,
   children,
 }: SlidingNavProps) {
-  const navRef = useRef<HTMLElement>(null)
+  const navRef = useRef<HTMLElement | null>(null)
   const indicatorRef = useRef<HTMLSpanElement>(null)
+  const isTabList = variant === 'tabs'
+  const Container = isTabList ? 'div' : 'nav'
 
   useLayoutEffect(() => {
     const nav = navRef.current
     const indicator = indicatorRef.current
     if (!nav || !indicator) return
 
+    const itemsSelector = isTabList ? ':scope > button[role="tab"]' : ':scope > a'
+    const activeSelector = isTabList
+      ? `${itemsSelector}[aria-selected="true"]`
+      : ':scope > a[aria-current="page"], :scope > a[aria-current="location"]'
+
     const measure = () => {
-      const current = nav.querySelector<HTMLAnchorElement>(
-        ':scope > a[aria-current="page"], :scope > a[aria-current="location"]'
-      )
+      const current = nav.querySelector<HTMLElement>(activeSelector)
       if (!current || current.offsetWidth === 0) {
         indicator.hidden = true
         return
@@ -44,12 +51,19 @@ export function SlidingNav({
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(nav)
-    nav.querySelectorAll(':scope > a').forEach((link) => observer.observe(link))
+    nav.querySelectorAll(itemsSelector).forEach((item) => observer.observe(item))
     return () => observer.disconnect()
-  }, [locationKey, children])
+  }, [locationKey, isTabList, children])
 
   return (
-    <nav ref={navRef} aria-label={label} className={cn('sliding-nav', className)}>
+    <Container
+      ref={(node: HTMLElement | null) => {
+        navRef.current = node
+      }}
+      role={isTabList ? 'tablist' : undefined}
+      aria-label={label}
+      className={cn('sliding-nav', className)}
+    >
       <span
         ref={indicatorRef}
         aria-hidden="true"
@@ -57,6 +71,6 @@ export function SlidingNav({
         className={cn('sliding-nav-indicator rounded-xl', indicatorClassName)}
       />
       {children}
-    </nav>
+    </Container>
   )
 }

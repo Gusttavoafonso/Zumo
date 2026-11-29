@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useId, useState, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -35,10 +35,18 @@ import {
 import { ApiError } from '../api/client'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
+import { SlidingNav } from '../components/ui/SlidingNav'
+import { Switch } from '../components/ui/Switch'
 import { useAuth } from '../contexts/AuthContext'
 import { cn } from '../lib/utils'
 
-type TabType = 'perfil' | 'integracoes' | 'notificacoes'
+const SETTINGS_TABS = [
+  { id: 'integracoes', label: 'Integrações' },
+  { id: 'perfil', label: 'Perfil' },
+  { id: 'notificacoes', label: 'Notificações' },
+] as const
+
+type TabType = (typeof SETTINGS_TABS)[number]['id']
 
 const NOTIFICATIONS_STORAGE_KEY = 'zumo_browser_notifications'
 
@@ -101,22 +109,56 @@ function normalizeLlmProvider(raw?: string | null): LLMProviderName {
 
 export const SettingsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams()
-  const [activeTab, setActiveTab] = useState<TabType>(() =>
-    resolveTabParam(searchParams.get('tab'))
-  )
+  const activeTab = resolveTabParam(searchParams.get('tab'))
+  const tabsId = useId()
   const queryClient = useQueryClient()
   const { user, updateProfile, changePassword } = useAuth()
 
-  useEffect(() => {
-    const param = searchParams.get('tab')
-    if (param) {
-      setActiveTab(resolveTabParam(param))
-    }
-  }, [searchParams])
+  function handleSelectTab(tab: TabType) {
+    if (tab === activeTab) return
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous)
+      if (tab === 'integracoes') next.delete('tab')
+      else next.set('tab', tab)
+      return next
+    })
+  }
 
-  const handleSelectTab = (tab: TabType) => {
-    setActiveTab(tab)
-    setSearchParams(tab === 'integracoes' ? {} : { tab })
+  function getTabId(tab: TabType) {
+    return `${tabsId}-tab-${tab}`
+  }
+
+  function getPanelProps(tab: TabType) {
+    return {
+      id: `${tabsId}-panel-${tab}`,
+      role: 'tabpanel',
+      'aria-labelledby': getTabId(tab),
+      tabIndex: 0,
+    }
+  }
+
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const last = SETTINGS_TABS.length - 1
+    const next =
+      event.key === 'ArrowRight'
+        ? index === last
+          ? 0
+          : index + 1
+        : event.key === 'ArrowLeft'
+          ? index === 0
+            ? last
+            : index - 1
+          : event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? last
+              : null
+    if (next === null) return
+    event.preventDefault()
+    const tab = SETTINGS_TABS[next].id
+    document.getElementById(getTabId(tab))?.focus()
+    handleSelectTab(tab)
   }
 
   // ---------------- Integrations state ----------------
@@ -421,13 +463,13 @@ export const SettingsPage: React.FC = () => {
     }
     if (item.source === 'env') {
       return (
-        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-brand/10 text-brand-dark border border-brand/20">
           Configurado no servidor
         </span>
       )
     }
     return (
-      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-muted border border-slate-200">
+      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-surface text-muted border border-subtle-border">
         Não configurado
       </span>
     )
@@ -455,43 +497,50 @@ export const SettingsPage: React.FC = () => {
   }
 
   return (
-    <div className="flex-1 px-8 py-10 max-w-5xl mx-auto w-full">
+    <div className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-8 sm:py-10">
       <div className="mb-6">
-        <h1 className="text-3xl font-bold font-sans text-ink">Configurações</h1>
+        <h1 className="font-sans text-3xl font-bold tracking-tight text-ink">
+          Configurações
+        </h1>
       </div>
 
-      {/* Tabs */}
-      <div className="border-b border-slate-200 mb-8">
-        <div className="flex gap-8 text-sm font-semibold">
-          {(
-            [
-              { id: 'perfil', label: 'Perfil' },
-              { id: 'integracoes', label: 'Integrações' },
-              { id: 'notificacoes', label: 'Notificações' },
-            ] as const
-          ).map((tab) => (
+      <SlidingNav
+        variant="tabs"
+        label="Seções de configurações"
+        locationKey={activeTab}
+        indicatorClassName="bg-brand/15"
+        className="mb-6 flex w-full gap-1 rounded-2xl border border-subtle-border bg-white p-1 sm:w-fit"
+      >
+        {SETTINGS_TABS.map(({ id, label }, index) => {
+          const selected = activeTab === id
+          return (
             <button
-              key={tab.id}
+              key={id}
+              id={getTabId(id)}
               type="button"
-              onClick={() => handleSelectTab(tab.id)}
+              role="tab"
+              aria-selected={selected}
+              aria-controls={getPanelProps(id).id}
+              tabIndex={selected ? 0 : -1}
+              onClick={() => handleSelectTab(id)}
+              onKeyDown={(event) => handleTabKeyDown(event, index)}
               className={cn(
-                'pb-3 transition-colors flex items-center gap-2 relative cursor-pointer',
-                activeTab === tab.id
-                  ? 'text-ink border-b-2 border-brand font-bold'
-                  : 'text-muted hover:text-ink'
+                'relative z-10 flex min-h-10 flex-1 items-center justify-center rounded-xl px-2.5 text-xs font-semibold motion-safe:transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand sm:flex-none sm:px-4 sm:text-sm',
+                selected ? 'text-brand-dark' : 'text-muted hover:text-ink'
               )}
             >
-              {activeTab === tab.id && (
-                <span className="w-2 h-2 rounded-full bg-brand shrink-0" />
-              )}
-              <span>{tab.label}</span>
+              {label}
             </button>
-          ))}
-        </div>
-      </div>
+          )
+        })}
+      </SlidingNav>
+
+      {SETTINGS_TABS.filter(({ id }) => id !== activeTab).map(({ id }) => (
+        <div key={id} {...getPanelProps(id)} hidden />
+      ))}
 
       {activeTab === 'integracoes' && (
-        <div className="space-y-6">
+        <div {...getPanelProps('integracoes')} className="space-y-5 sm:space-y-6">
           <div>
             <h2 className="text-xl font-bold font-sans text-ink mb-1">
               Provedores e integrações
@@ -503,7 +552,7 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           {isIntegrationsError && (
-            <Card className="p-6 border-rose-200 bg-rose-50/40 flex items-center justify-between gap-4">
+            <Card className="flex flex-wrap items-center justify-between gap-4 border-rose-200 bg-rose-50/40 p-4 sm:p-6">
               <div className="flex items-center gap-2.5 text-sm text-rose-700">
                 <AlertCircle className="w-4 h-4 shrink-0" />
                 <span>Não foi possível carregar suas integrações.</span>
@@ -516,16 +565,16 @@ export const SettingsPage: React.FC = () => {
 
           <div
             className={cn(
-              'grid grid-cols-1 md:grid-cols-2 gap-6',
+              'grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-2',
               isLoadingIntegrations && 'opacity-70 pointer-events-none'
             )}
           >
             {/* Sumarização com IA (LLM) Card */}
-            <Card className="p-6 bg-surface/60 border-[#DCE2FB] md:col-span-2 flex flex-col justify-between">
+            <Card className="flex flex-col justify-between border-subtle-border p-4 sm:p-6 lg:col-span-2">
               <div>
                 <div className="flex items-start justify-between gap-3 mb-4">
                   <div className="flex items-center gap-3">
-                    <div className="w-11 h-11 rounded-xl bg-brand text-white flex items-center justify-center shrink-0">
+                    <div className="w-11 h-11 rounded-xl bg-surface text-brand flex items-center justify-center shrink-0">
                       <Sparkles className="w-5 h-5" />
                     </div>
                     <div>
@@ -535,14 +584,13 @@ export const SettingsPage: React.FC = () => {
                       {renderSourceBadge(integrationsData?.llm)}
                     </div>
                   </div>
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-ink cursor-pointer">
-                    <input
-                      type="checkbox"
+                  <label className="inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-2 text-xs font-semibold text-ink">
+                    <span aria-hidden="true">Ativo</span>
+                    <Switch
+                      label="Ativar sumarização com IA"
                       checked={llmEnabled}
-                      onChange={(e) => setLlmEnabled(e.target.checked)}
-                      className="w-4 h-4 accent-primary-btn rounded cursor-pointer"
+                      onCheckedChange={setLlmEnabled}
                     />
-                    <span>Ativo</span>
                   </label>
                 </div>
 
@@ -570,7 +618,7 @@ export const SettingsPage: React.FC = () => {
                               'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer',
                               isSelected
                                 ? 'bg-primary-btn text-white border-primary-btn'
-                                : 'bg-white text-ink border-slate-200 hover:border-brand'
+                                : 'bg-white text-ink border-subtle-border hover:border-brand'
                             )}
                           >
                             <span>{meta.label}</span>
@@ -602,7 +650,7 @@ export const SettingsPage: React.FC = () => {
                       onChange={(e) =>
                         handleSelectLlmProvider(normalizeLlmProvider(e.target.value))
                       }
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-ink bg-white focus:outline-none focus:border-brand"
+                      className="w-full rounded-xl border border-subtle-border px-3 py-2 text-xs text-ink bg-white focus:border-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/20"
                     >
                       <option value="gemini">Google Gemini</option>
                       <option value="openai">OpenAI</option>
@@ -621,7 +669,7 @@ export const SettingsPage: React.FC = () => {
                       value={llmModel}
                       onChange={(e) => setLlmModel(e.target.value)}
                       placeholder={LLM_PROVIDER_META[llmProvider].defaultModel}
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-ink bg-white focus:outline-none focus:border-brand font-mono"
+                      className="w-full rounded-xl border border-subtle-border px-3 py-2 text-xs text-ink bg-white focus:border-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/20 font-mono"
                     />
                     <datalist id={`llm-models-${llmProvider}`}>
                       {LLM_PROVIDER_META[llmProvider].models.map((m) => (
@@ -647,7 +695,7 @@ export const SettingsPage: React.FC = () => {
                           : null) ||
                         LLM_PROVIDER_META[llmProvider].keyPlaceholder
                       }
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-ink bg-white focus:outline-none focus:border-brand font-mono"
+                      className="w-full rounded-xl border border-subtle-border px-3 py-2 text-xs text-ink bg-white focus:border-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/20 font-mono"
                     />
                     {(integrationsData?.llm?.llm_providers?.[llmProvider]
                       ?.api_key_masked ||
@@ -665,7 +713,7 @@ export const SettingsPage: React.FC = () => {
                 {renderFeedback(providerFeedback.llm)}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 mt-5 pt-4 border-t border-slate-200/70">
+              <div className="flex flex-wrap items-center justify-between gap-2 mt-5 pt-4 border-t border-subtle-border">
                 <div className="flex items-center gap-2">
                   <Button
                     size="sm"
@@ -706,7 +754,7 @@ export const SettingsPage: React.FC = () => {
             </Card>
 
             {/* Discord Card */}
-            <Card className="p-6 bg-surface/60 border-[#DCE2FB] flex flex-col justify-between">
+            <Card className="flex flex-col justify-between border-subtle-border p-4 sm:p-6">
               <div>
                 <div className="flex items-start justify-between gap-3 mb-4">
                   <div className="flex items-center gap-3">
@@ -718,14 +766,13 @@ export const SettingsPage: React.FC = () => {
                       {renderSourceBadge(integrationsData?.discord)}
                     </div>
                   </div>
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-ink cursor-pointer">
-                    <input
-                      type="checkbox"
+                  <label className="inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-2 text-xs font-semibold text-ink">
+                    <span aria-hidden="true">Ativo</span>
+                    <Switch
+                      label="Ativar Discord"
                       checked={discordEnabled}
-                      onChange={(e) => setDiscordEnabled(e.target.checked)}
-                      className="w-4 h-4 accent-primary-btn rounded cursor-pointer"
+                      onCheckedChange={setDiscordEnabled}
                     />
-                    <span>Ativo</span>
                   </label>
                 </div>
 
@@ -746,7 +793,7 @@ export const SettingsPage: React.FC = () => {
                         integrationsData?.discord.webhook_preview ||
                         'https://discord.com/api/webhooks/...'
                       }
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-ink bg-white focus:outline-none focus:border-brand"
+                      className="w-full rounded-xl border border-subtle-border px-3 py-2 text-xs text-ink bg-white focus:border-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/20"
                     />
                     {integrationsData?.discord.webhook_preview && (
                       <p className="text-[11px] text-muted mt-1 font-mono truncate">
@@ -759,7 +806,7 @@ export const SettingsPage: React.FC = () => {
                 {renderFeedback(providerFeedback.discord)}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 mt-5 pt-4 border-t border-slate-200/70">
+              <div className="flex flex-wrap items-center justify-between gap-2 mt-5 pt-4 border-t border-subtle-border">
                 <div className="flex items-center gap-2">
                   <Button
                     size="sm"
@@ -793,11 +840,11 @@ export const SettingsPage: React.FC = () => {
             </Card>
 
             {/* Notion Card */}
-            <Card className="p-6 bg-surface/60 border-[#DCE2FB] flex flex-col justify-between">
+            <Card className="flex flex-col justify-between border-subtle-border p-4 sm:p-6">
               <div>
                 <div className="flex items-start justify-between gap-3 mb-4">
                   <div className="flex items-center gap-3">
-                    <div className="w-11 h-11 rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                    <div className="w-11 h-11 rounded-xl bg-white border border-subtle-border flex items-center justify-center shrink-0">
                       <NotionIcon className="w-6 h-6" />
                     </div>
                     <div>
@@ -805,14 +852,13 @@ export const SettingsPage: React.FC = () => {
                       {renderSourceBadge(integrationsData?.notion)}
                     </div>
                   </div>
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-ink cursor-pointer">
-                    <input
-                      type="checkbox"
+                  <label className="inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-2 text-xs font-semibold text-ink">
+                    <span aria-hidden="true">Ativo</span>
+                    <Switch
+                      label="Ativar Notion"
                       checked={notionEnabled}
-                      onChange={(e) => setNotionEnabled(e.target.checked)}
-                      className="w-4 h-4 accent-primary-btn rounded cursor-pointer"
+                      onCheckedChange={setNotionEnabled}
                     />
-                    <span>Ativo</span>
                   </label>
                 </div>
 
@@ -832,7 +878,7 @@ export const SettingsPage: React.FC = () => {
                       placeholder={
                         integrationsData?.notion.api_key_masked || 'secret_...'
                       }
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-ink bg-white focus:outline-none focus:border-brand"
+                      className="w-full rounded-xl border border-subtle-border px-3 py-2 text-xs text-ink bg-white focus:border-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/20"
                     />
                   </div>
                   <div>
@@ -844,7 +890,7 @@ export const SettingsPage: React.FC = () => {
                       value={notionDatabaseId}
                       onChange={(e) => setNotionDatabaseId(e.target.value)}
                       placeholder="UUID da database no Notion"
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-ink bg-white focus:outline-none focus:border-brand font-mono"
+                      className="w-full rounded-xl border border-subtle-border px-3 py-2 text-xs text-ink bg-white focus:border-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/20 font-mono"
                     />
                   </div>
                 </div>
@@ -852,7 +898,7 @@ export const SettingsPage: React.FC = () => {
                 {renderFeedback(providerFeedback.notion)}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 mt-5 pt-4 border-t border-slate-200/70">
+              <div className="flex flex-wrap items-center justify-between gap-2 mt-5 pt-4 border-t border-subtle-border">
                 <div className="flex items-center gap-2">
                   <Button
                     size="sm"
@@ -886,7 +932,7 @@ export const SettingsPage: React.FC = () => {
             </Card>
 
             {/* Obsidian Card */}
-            <Card className="p-6 bg-surface/60 border-[#DCE2FB] flex flex-col justify-between">
+            <Card className="flex flex-col justify-between border-subtle-border p-4 sm:p-6">
               <div>
                 <div className="flex items-start justify-between gap-3 mb-4">
                   <div className="flex items-center gap-3">
@@ -898,14 +944,13 @@ export const SettingsPage: React.FC = () => {
                       {renderSourceBadge(integrationsData?.obsidian)}
                     </div>
                   </div>
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-ink cursor-pointer">
-                    <input
-                      type="checkbox"
+                  <label className="inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-2 text-xs font-semibold text-ink">
+                    <span aria-hidden="true">Ativo</span>
+                    <Switch
+                      label="Ativar Obsidian"
                       checked={obsidianEnabled}
-                      onChange={(e) => setObsidianEnabled(e.target.checked)}
-                      className="w-4 h-4 accent-primary-btn rounded cursor-pointer"
+                      onCheckedChange={setObsidianEnabled}
                     />
-                    <span>Ativo</span>
                   </label>
                 </div>
 
@@ -923,7 +968,7 @@ export const SettingsPage: React.FC = () => {
                       value={obsidianVaultPath}
                       onChange={(e) => setObsidianVaultPath(e.target.value)}
                       placeholder="/caminho/para/seu/vault"
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-ink bg-white focus:outline-none focus:border-brand font-mono"
+                      className="w-full rounded-xl border border-subtle-border px-3 py-2 text-xs text-ink bg-white focus:border-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/20 font-mono"
                     />
                   </div>
                   <div>
@@ -935,7 +980,7 @@ export const SettingsPage: React.FC = () => {
                       value={obsidianNotesFolder}
                       onChange={(e) => setObsidianNotesFolder(e.target.value)}
                       placeholder="Reuniões"
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-ink bg-white focus:outline-none focus:border-brand"
+                      className="w-full rounded-xl border border-subtle-border px-3 py-2 text-xs text-ink bg-white focus:border-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/20"
                     />
                   </div>
                 </div>
@@ -943,7 +988,7 @@ export const SettingsPage: React.FC = () => {
                 {renderFeedback(providerFeedback.obsidian)}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 mt-5 pt-4 border-t border-slate-200/70">
+              <div className="flex flex-wrap items-center justify-between gap-2 mt-5 pt-4 border-t border-subtle-border">
                 <div className="flex items-center gap-2">
                   <Button
                     size="sm"
@@ -977,7 +1022,7 @@ export const SettingsPage: React.FC = () => {
             </Card>
 
             {/* Groq Cloud Card */}
-            <Card className="p-6 bg-surface/60 border-[#DCE2FB] flex flex-col justify-between">
+            <Card className="flex flex-col justify-between border-subtle-border p-4 sm:p-6">
               <div>
                 <div className="flex items-start justify-between gap-3 mb-4">
                   <div className="flex items-center gap-3">
@@ -991,14 +1036,13 @@ export const SettingsPage: React.FC = () => {
                       {renderSourceBadge(integrationsData?.groq)}
                     </div>
                   </div>
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-ink cursor-pointer">
-                    <input
-                      type="checkbox"
+                  <label className="inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-2 text-xs font-semibold text-ink">
+                    <span aria-hidden="true">Ativo</span>
+                    <Switch
+                      label="Ativar Groq"
                       checked={groqEnabled}
-                      onChange={(e) => setGroqEnabled(e.target.checked)}
-                      className="w-4 h-4 accent-primary-btn rounded cursor-pointer"
+                      onCheckedChange={setGroqEnabled}
                     />
-                    <span>Ativo</span>
                   </label>
                 </div>
 
@@ -1016,7 +1060,7 @@ export const SettingsPage: React.FC = () => {
                     value={groqApiKey}
                     onChange={(e) => setGroqApiKey(e.target.value)}
                     placeholder={integrationsData?.groq.api_key_masked || 'gsk_...'}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-ink bg-white focus:outline-none focus:border-brand font-mono"
+                    className="w-full rounded-xl border border-subtle-border px-3 py-2 text-xs text-ink bg-white focus:border-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/20 font-mono"
                   />
                   {integrationsData?.groq.api_key_masked && (
                     <p className="text-[11px] text-muted mt-1 font-mono">
@@ -1028,7 +1072,7 @@ export const SettingsPage: React.FC = () => {
                 {renderFeedback(providerFeedback.groq)}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 mt-5 pt-4 border-t border-slate-200/70">
+              <div className="flex flex-wrap items-center justify-between gap-2 mt-5 pt-4 border-t border-subtle-border">
                 <div className="flex items-center gap-2">
                   <Button
                     size="sm"
@@ -1065,14 +1109,17 @@ export const SettingsPage: React.FC = () => {
       )}
 
       {activeTab === 'perfil' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <Card className="p-7">
+        <div
+          {...getPanelProps('perfil')}
+          className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-2"
+        >
+          <Card className="border-subtle-border p-4 sm:p-6">
             <div className="flex items-center gap-3 mb-5">
               {user?.picture_url ? (
                 <img
                   src={user.picture_url}
                   alt={user.name}
-                  className="w-12 h-12 rounded-full object-cover border border-slate-200"
+                  className="w-12 h-12 rounded-full object-cover border border-subtle-border"
                 />
               ) : (
                 <div className="w-12 h-12 rounded-full bg-surface text-brand flex items-center justify-center font-bold text-lg">
@@ -1096,7 +1143,7 @@ export const SettingsPage: React.FC = () => {
                   value={profileName}
                   onChange={(e) => setProfileName(e.target.value)}
                   required
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-ink bg-white focus:outline-none focus:border-brand"
+                  className="w-full rounded-xl border border-subtle-border px-3.5 py-2 text-sm text-ink bg-white focus:border-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/20"
                 />
               </div>
               <div>
@@ -1107,7 +1154,7 @@ export const SettingsPage: React.FC = () => {
                   type="email"
                   value={user?.email ?? ''}
                   readOnly
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-muted bg-slate-50 cursor-not-allowed"
+                  className="w-full rounded-xl border border-subtle-border px-3.5 py-2 text-sm text-muted bg-slate-50 cursor-not-allowed"
                 />
               </div>
 
@@ -1121,7 +1168,7 @@ export const SettingsPage: React.FC = () => {
             </form>
           </Card>
 
-          <Card className="p-7">
+          <Card className="border-subtle-border p-4 sm:p-6">
             <div className="flex items-center gap-3 mb-5">
               <div className="w-10 h-10 rounded-xl bg-surface text-brand flex items-center justify-center">
                 <KeyRound className="w-5 h-5" />
@@ -1132,7 +1179,7 @@ export const SettingsPage: React.FC = () => {
             </div>
 
             {user?.has_password === false ? (
-              <div className="p-4 rounded-xl bg-surface/70 border border-[#DCE2FB] text-xs text-ink-light flex items-start gap-2.5">
+              <div className="p-4 rounded-xl bg-surface/70 border border-subtle-border text-xs text-ink-light flex items-start gap-2.5">
                 <ShieldCheck className="w-4 h-4 text-brand shrink-0 mt-0.5" />
                 <p className="leading-relaxed">
                   Sua conta usa apenas o login do Google e não tem senha local.
@@ -1151,7 +1198,7 @@ export const SettingsPage: React.FC = () => {
                       onChange={(e) => setCurrentPassword(e.target.value)}
                       required
                       autoComplete="current-password"
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-ink bg-white focus:outline-none focus:border-brand"
+                      className="w-full rounded-xl border border-subtle-border px-3.5 py-2 text-sm text-ink bg-white focus:border-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/20"
                     />
                   </div>
                 </div>
@@ -1168,7 +1215,7 @@ export const SettingsPage: React.FC = () => {
                     maxLength={128}
                     autoComplete="new-password"
                     placeholder="Mínimo de 8 caracteres"
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-ink bg-white focus:outline-none focus:border-brand"
+                    className="w-full rounded-xl border border-subtle-border px-3.5 py-2 text-sm text-ink bg-white focus:border-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/20"
                   />
                 </div>
                 <div>
@@ -1183,7 +1230,7 @@ export const SettingsPage: React.FC = () => {
                     minLength={8}
                     maxLength={128}
                     autoComplete="new-password"
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-ink bg-white focus:outline-none focus:border-brand"
+                    className="w-full rounded-xl border border-subtle-border px-3.5 py-2 text-sm text-ink bg-white focus:border-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/20"
                   />
                 </div>
 
@@ -1206,7 +1253,10 @@ export const SettingsPage: React.FC = () => {
       )}
 
       {activeTab === 'notificacoes' && (
-        <Card className="p-8 max-w-2xl">
+        <Card
+          {...getPanelProps('notificacoes')}
+          className="max-w-2xl border-subtle-border p-4 sm:p-6"
+        >
           <div className="flex items-center gap-3 mb-4">
             <div className="w-10 h-10 rounded-xl bg-surface text-brand flex items-center justify-center">
               <Bell className="w-5 h-5" />
@@ -1219,24 +1269,23 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           <div className="space-y-4 mt-6">
-            <label className="flex items-start justify-between gap-4 p-4 rounded-xl bg-surface/50 border border-[#DCE2FB] cursor-pointer">
-              <div>
-                <p className="text-sm font-semibold text-ink">
+            <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-subtle-border bg-surface/50 p-4">
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-ink">
                   Notificar no navegador quando uma reunião for concluída
-                </p>
-                <p className="text-xs text-muted mt-0.5">
+                </span>
+                <span className="mt-0.5 block text-xs text-muted">
                   Preferência salva neste dispositivo.
-                </p>
-              </div>
-              <input
-                type="checkbox"
+                </span>
+              </span>
+              <Switch
+                label="Notificar no navegador quando uma reunião for concluída"
                 checked={browserNotifications}
-                onChange={(e) => handleToggleBrowserNotifications(e.target.checked)}
-                className="w-4 h-4 mt-1 accent-primary-btn rounded cursor-pointer"
+                onCheckedChange={handleToggleBrowserNotifications}
               />
             </label>
 
-            <div className="text-xs text-muted flex items-center justify-between px-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-muted">
               <span>
                 Permissão do navegador:{' '}
                 <strong className="text-ink">
