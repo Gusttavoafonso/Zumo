@@ -49,6 +49,7 @@ from app.schemas.meeting import (
     MeetingStatsResponse,
     MeetingStatusResponse,
     MeetingSummaryPreview,
+    MeetingTitleUpdate,
 )
 from app.schemas.summary import SummaryResponse
 from app.schemas.transcription import TranscriptResponse
@@ -333,6 +334,28 @@ def get_meeting(
             detail=f"Reunião com ID {meeting_id} não encontrada.",
         )
     return _to_meeting_response(meeting, include_transcript=True)
+
+
+@router.patch(
+    "/{meeting_id}",
+    response_model=MeetingResponse,
+    summary="Renomear reunião",
+)
+def rename_meeting(
+    meeting_id: int,
+    payload: MeetingTitleUpdate,
+    current_user: User = Depends(get_current_user),
+    meeting_repo: MeetingRepository = Depends(get_meeting_repository),
+) -> MeetingResponse:
+    validate_meeting_id(meeting_id)
+    meeting = meeting_repo.get_by_id_and_user(meeting_id, current_user.id)
+    if meeting is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Reunião com ID {meeting_id} não encontrada.",
+        )
+    meeting_repo.rename(meeting, payload.title)
+    return _to_meeting_response(meeting, include_transcript=False)
 
 
 @router.delete(
@@ -815,9 +838,7 @@ def process_meeting_async(
     meeting_repo: MeetingRepository = Depends(get_meeting_repository),
     audio_repo: AudioRepository = Depends(get_audio_repository),
     storage_service: AudioStorageService = Depends(get_audio_storage_service),
-    job_dispatcher: Callable[..., None] = Depends(
-        get_meeting_job_dispatcher
-    ),
+    job_dispatcher: Callable[..., None] = Depends(get_meeting_job_dispatcher),
 ) -> MeetingProcessResponse:
     validate_meeting_id(meeting_id)
     meeting = meeting_repo.get_by_id_and_user(meeting_id, current_user.id)

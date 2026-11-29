@@ -81,6 +81,10 @@ class MeetingRepository:
         )
         return list(self.db.scalars(statement).all())
 
+    def rename(self, meeting: Meeting, title: str) -> None:
+        meeting.title = title
+        self.db.commit()
+
     def delete(self, meeting: Meeting) -> None:
         self.db.delete(meeting)
         self.db.commit()
@@ -149,9 +153,7 @@ class MeetingRepository:
             "recent_meetings": recent_meetings,
         }
 
-    def list_tasks_by_user(
-        self, user_id: int
-    ) -> list[tuple[Task, str, MeetingStatus]]:
+    def list_tasks_by_user(self, user_id: int) -> list[tuple[Task, str, MeetingStatus]]:
         stmt = (
             select(Task, Meeting.title, Meeting.status)
             .join(Meeting, Task.meeting_id == Meeting.id)
@@ -163,10 +165,7 @@ class MeetingRepository:
                 Task.id.asc(),
             )
         )
-        return [
-            (row[0], row[1], row[2])
-            for row in self.db.execute(stmt).all()
-        ]
+        return [(row[0], row[1], row[2]) for row in self.db.execute(stmt).all()]
 
     def create(
         self,

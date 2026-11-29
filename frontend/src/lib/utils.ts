@@ -22,7 +22,7 @@ export function formatSecondsToTime(seconds: number): string {
   return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`
 }
 
-function parseUtcDate(dateStr: string): Date {
+export function parseUtcDate(dateStr: string): Date {
   const trimmed = dateStr.trim()
   const hasTimezone = /([zZ]|[+-]\d{2}:?\d{2})$/.test(trimmed)
   return new Date(hasTimezone ? trimmed : `${trimmed}Z`)

@@ -86,6 +86,13 @@ export async function fetchAllTasks({ signal }: { signal?: AbortSignal } = {}): 
   return request<GlobalTaskItem[]>('/meetings/tasks', { signal })
 }
 
+export async function renameMeeting(meetingId: number, title: string): Promise<Meeting> {
+  return request<Meeting>(`/meetings/${meetingId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ title }),
+  })
+}
+
 export async function deleteMeeting(meetingId: number): Promise<void> {
   await request<void>(`/meetings/${meetingId}`, {
     method: 'DELETE',

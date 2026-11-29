@@ -60,7 +60,7 @@ export function MeetingListItem({ meeting }: { meeting: Meeting }) {
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-start justify-between gap-2">
-          <h3 className="min-w-0 flex-1 break-words text-sm font-semibold text-ink group-hover:text-brand-dark">
+          <h3 className="min-w-0 flex-1 break-words font-sans text-sm font-semibold text-ink group-hover:text-brand-dark">
             {meeting.title}
           </h3>
           <div className="flex shrink-0 gap-1">

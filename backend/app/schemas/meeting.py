@@ -33,6 +33,13 @@ class MeetingCreate(MeetingBase):
         return clean
 
 
+class MeetingTitleUpdate(MeetingBase):
+    @field_validator("title", mode="before")
+    @classmethod
+    def trim_title(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+
 class MeetingSummaryPreview(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
