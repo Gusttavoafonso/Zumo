@@ -270,8 +270,6 @@ export const LandingPage: React.FC = () => {
                     Criar Primeira Reunião
                   </Button>
                 </Link>
-                <Link to="/login" className="w-full sm:w-auto">
-                </Link>
               </div>
             </div>
           </div>
