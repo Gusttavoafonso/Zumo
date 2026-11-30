@@ -7,12 +7,23 @@ from app.models.meeting_status import MeetingStatus
 from app.schemas.audio import AudioUploadResponse
 from app.schemas.transcription import TranscriptResponse
 
+MeetingSource = Literal["recording", "upload"]
+MeetingExportStatus = Literal["synced", "pending", "failed"]
+
+
+class MeetingExports(BaseModel):
+    obsidian: MeetingExportStatus = "pending"
+    notion: MeetingExportStatus = "pending"
+    discord: MeetingExportStatus = "pending"
+
 
 class MeetingBase(BaseModel):
     title: str = Field(..., min_length=1, max_length=255)
 
 
 class MeetingCreate(MeetingBase):
+    source: MeetingSource | None = None
+
     @field_validator("title")
     @classmethod
     def validate_title_non_empty(cls, v: str) -> str:
@@ -20,6 +31,13 @@ class MeetingCreate(MeetingBase):
         if not clean:
             raise ValueError("O título da reunião não pode ser vazio.")
         return clean
+
+
+class MeetingTitleUpdate(MeetingBase):
+    @field_validator("title", mode="before")
+    @classmethod
+    def trim_title(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
 
 
 class MeetingSummaryPreview(BaseModel):
@@ -43,6 +61,12 @@ class MeetingResponse(MeetingBase):
     audio: AudioUploadResponse | None = None
     transcript: TranscriptResponse | None = None
     summary: MeetingSummaryPreview | None = None
+    duration_seconds: float | None = None
+    summary_preview: str | None = None
+    tasks_count: int = 0
+    decisions_count: int = 0
+    exports: MeetingExports = Field(default_factory=MeetingExports)
+    source: MeetingSource | None = None
 
 
 class MeetingStatsResponse(BaseModel):
@@ -67,6 +91,7 @@ class GlobalTaskItemResponse(BaseModel):
 
 
 class MeetingProcessOptions(BaseModel):
+    source: MeetingSource | None = None
     language: str | None = None
     provider: Literal["auto", "groq", "local"] | None = None
     auto_tasks: bool | None = None

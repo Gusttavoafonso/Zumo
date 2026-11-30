@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { AlertCircle } from 'lucide-react'
 
+const gisFailureMessage =
+  'O botão do Google não carregou. Verifique a conexão, os bloqueadores de anúncios ou a origem autorizada no Google Cloud.'
+
 // Typing for Google Identity Services
 declare global {
   interface Window {
@@ -50,6 +53,7 @@ export const GoogleLoginButton: React.FC<GoogleLoginButtonProps> = ({
 
   const [gisLoaded, setGisLoaded] = useState(false)
   const [gisTimedOut, setGisTimedOut] = useState(false)
+  const showGisWarning = gisTimedOut && !gisLoaded
   const clientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string) || ''
 
   useEffect(() => {
@@ -128,7 +132,7 @@ export const GoogleLoginButton: React.FC<GoogleLoginButtonProps> = ({
     if (!clientId) {
       onErrorRef.current?.(
         new Error(
-          'VITE_GOOGLE_CLIENT_ID não está configurado no arquivo .env. Configure sua chave OAuth do Google para autenticar.'
+          'Configure VITE_GOOGLE_CLIENT_ID no .env com o ID do cliente OAuth do Google.'
         )
       )
     }
@@ -140,19 +144,22 @@ export const GoogleLoginButton: React.FC<GoogleLoginButtonProps> = ({
         <div className="space-y-2">
           <div
             ref={containerRef}
-            className={`w-full min-h-[44px] flex justify-center transition-opacity ${
+            className={`flex h-11 w-full flex-none items-center justify-center overflow-y-clip transition-opacity ${
               disabled ? 'pointer-events-none opacity-60' : ''
             }`}
           />
-          {gisTimedOut && !gisLoaded && (
-            <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200/80 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
+          <div>
+            <p
+              aria-hidden="true"
+              className={`text-[11px] text-amber-700 bg-amber-50 border border-amber-200/80 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5 ${showGisWarning ? '' : 'invisible'}`}
+            >
               <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                Não foi possível carregar o botão do Google (verifique bloqueadores de
-                anúncios, conexão ou origem autorizada no Google Cloud).
-              </span>
+              <span className="min-w-0 break-words">{gisFailureMessage}</span>
             </p>
-          )}
+            <div role="status" className="sr-only">
+              {showGisWarning ? gisFailureMessage : ''}
+            </div>
+          </div>
         </div>
       ) : (
         <div className="space-y-2">

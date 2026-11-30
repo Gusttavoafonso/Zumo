@@ -16,7 +16,12 @@ class MeetingService:
         self.repository = repository
 
     def create(self, data: MeetingCreate, user_id: int | None = None) -> Meeting:
-        meeting = Meeting(title=data.title, status=MeetingStatus.RECEIVED, user_id=user_id)
+        meeting = Meeting(
+            title=data.title,
+            status=MeetingStatus.RECEIVED,
+            user_id=user_id,
+            processing_options={"source": data.source} if data.source else None,
+        )
         return self.repository.create(meeting)
 
     def get_by_id(self, meeting_id: int, user_id: int | None = None) -> Meeting:

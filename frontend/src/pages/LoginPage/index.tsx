@@ -255,38 +255,33 @@ export const LoginPage: React.FC = () => {
                   ? 'Bem-vindo de volta'
                   : 'Crie sua conta'}
             </h1>
-            <p className="text-xs text-muted mt-1">
-              {recoveryStep === 'request'
-                ? 'Informe seu e-mail para gerar um token de redefinição.'
-                : recoveryStep === 'confirm'
-                  ? 'Informe o token de recuperação e defina uma nova senha.'
-                  : mode === 'login'
-                    ? 'Acesse suas reuniões e resumos inteligentes.'
-                    : 'Comece a transcrever e resumir conversas com IA.'}
-            </p>
           </div>
 
           {/* Mode Switch Tabs */}
           {recoveryStep === 'closed' && (
-            <div className="flex rounded-xl bg-surface/60 p-1 mb-6 border border-[#DCE2FB]">
+            <div className="relative flex rounded-xl bg-surface/60 p-1 mb-6 border border-[#DCE2FB]">
+              <span
+                aria-hidden="true"
+                className={`sliding-nav-indicator !left-1 !top-1 bottom-1 w-[calc(50%_-_0.25rem)] rounded-lg bg-white shadow-xs ${
+                  mode === 'register' ? 'translate-x-full' : 'translate-x-0'
+                }`}
+              />
               <button
                 type="button"
+                aria-pressed={mode === 'login'}
                 onClick={() => handleSwitchMode('login')}
-                className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all ${
-                  mode === 'login'
-                    ? 'bg-white text-ink shadow-xs'
-                    : 'text-muted hover:text-ink'
+                className={`relative z-10 min-w-0 flex-1 py-1.5 text-xs font-bold rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand motion-safe:transition-colors ${
+                  mode === 'login' ? 'text-ink' : 'text-muted hover:text-ink'
                 }`}
               >
                 Entrar
               </button>
               <button
                 type="button"
+                aria-pressed={mode === 'register'}
                 onClick={() => handleSwitchMode('register')}
-                className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all ${
-                  mode === 'register'
-                    ? 'bg-white text-ink shadow-xs'
-                    : 'text-muted hover:text-ink'
+                className={`relative z-10 min-w-0 flex-1 py-1.5 text-xs font-bold rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand motion-safe:transition-colors ${
+                  mode === 'register' ? 'text-ink' : 'text-muted hover:text-ink'
                 }`}
               >
                 Criar Conta
@@ -452,28 +447,6 @@ export const LoginPage: React.FC = () => {
             </form>
           ) : (
             <>
-              {/* Google Sign-In */}
-              <div className="mb-6">
-                <GoogleLoginButton
-                  onSuccess={handleGoogleSuccess}
-                  onError={handleGoogleError}
-                  disabled={isSubmitting}
-                  text={mode === 'login' ? 'continue_with' : 'signup_with'}
-                />
-              </div>
-
-              {/* Or Divider */}
-              <div className="relative mb-6">
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-subtle-border" />
-                </div>
-                <div className="relative flex justify-center text-xs">
-                  <span className="bg-white px-3 text-muted">
-                    ou continue com e-mail
-                  </span>
-                </div>
-              </div>
-
               {/* Email/Password Form */}
               <form onSubmit={handleSubmit} className="space-y-4">
                 {mode === 'register' && (
@@ -547,9 +520,7 @@ export const LoginPage: React.FC = () => {
                     }
                     required
                     disabled={isSubmitting}
-                    autoComplete={
-                      mode === 'login' ? 'current-password' : 'new-password'
-                    }
+                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                   />
                 </div>
 
@@ -562,11 +533,27 @@ export const LoginPage: React.FC = () => {
                 </Button>
               </form>
 
+              {/* Or Divider */}
+              <div className="relative my-6">
+                <div aria-hidden="true" className="absolute inset-0 flex items-center">
+                  <div className="w-full border-t border-subtle-border" />
+                </div>
+                <div className="relative flex justify-center text-xs">
+                  <span className="bg-white px-3 text-muted">ou</span>
+                </div>
+              </div>
+
+              <GoogleLoginButton
+                onSuccess={handleGoogleSuccess}
+                onError={handleGoogleError}
+                disabled={isSubmitting}
+                text={mode === 'login' ? 'continue_with' : 'signup_with'}
+              />
+
               {/* Footer Note */}
               <div className="mt-6 text-center text-xs text-muted">
                 {mode === 'login' ? (
                   <p>
-                    Não tem uma conta?{' '}
                     <button
                       type="button"
                       onClick={() => handleSwitchMode('register')}
@@ -577,7 +564,6 @@ export const LoginPage: React.FC = () => {
                   </p>
                 ) : (
                   <p>
-                    Já tem uma conta?{' '}
                     <button
                       type="button"
                       onClick={() => handleSwitchMode('login')}

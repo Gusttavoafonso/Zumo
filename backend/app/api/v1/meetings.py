@@ -1,5 +1,6 @@
 import re
 from collections.abc import Callable
+from pathlib import PureWindowsPath
 
 from fastapi import (
     APIRouter,
@@ -24,6 +25,8 @@ from app.core.exceptions import (
     LLMError,
     TranscriptionAudioCorruptedError,
 )
+from app.models.integration_delivery import IntegrationDeliveryStatus
+from app.models.meeting import Meeting
 from app.models.meeting_status import IN_PROGRESS_STATUSES, MeetingStatus
 from app.models.user import User
 from app.repositories.audio_repository import AudioRepository
@@ -37,12 +40,16 @@ from app.schemas.audio import AudioUploadResponse
 from app.schemas.meeting import (
     GlobalTaskItemResponse,
     MeetingCreate,
+    MeetingExports,
+    MeetingExportStatus,
     MeetingProcessOptions,
     MeetingProcessResponse,
     MeetingResponse,
+    MeetingSource,
     MeetingStatsResponse,
     MeetingStatusResponse,
     MeetingSummaryPreview,
+    MeetingTitleUpdate,
 )
 from app.schemas.summary import SummaryResponse
 from app.schemas.transcription import TranscriptResponse
@@ -155,24 +162,50 @@ def _mark_failed(
     )
 
 
+_SUMMARY_PREVIEW_LIMIT = 160
+_EXPORT_STATUS: dict[str, MeetingExportStatus] = {
+    IntegrationDeliveryStatus.SUCCESS.value: "synced",
+    IntegrationDeliveryStatus.FAILED.value: "failed",
+}
+
+
+def _readable_title(title: str) -> str:
+    filename = PureWindowsPath(title)
+    if filename.suffix.lower() not in settings.ALLOWED_AUDIO_EXTENSIONS:
+        return title
+    readable = re.sub(r"[_-]+", " ", filename.stem).strip()
+    return readable[:1].upper() + readable[1:] if readable else title
+
+
+def _short_summary(text: str | None) -> str | None:
+    clean = " ".join((text or "").split())
+    if len(clean) <= _SUMMARY_PREVIEW_LIMIT:
+        return clean or None
+    return clean[: _SUMMARY_PREVIEW_LIMIT - 1].rstrip() + "…"
+
+
+def _meeting_source(meeting: Meeting) -> MeetingSource:
+    source = (meeting.processing_options or {}).get("source")
+    return "recording" if source == "recording" else "upload"
+
+
 def _to_meeting_response(
-    meeting, *, include_transcript: bool = True
+    meeting: Meeting, *, include_transcript: bool = True
 ) -> MeetingResponse:
-    summary_preview = None
-    if getattr(meeting, "summary", None) is not None:
-        summary_preview = MeetingSummaryPreview(
-            objective=meeting.summary.objective,
-            summary=meeting.summary.summary,
-            tasks_count=len(getattr(meeting, "tasks", None) or []),
-        )
+    summary = meeting.summary
+    tasks_count = len(meeting.tasks)
+    exports = {
+        delivery.provider: _EXPORT_STATUS.get(delivery.status, "pending")
+        for delivery in meeting.integration_deliveries
+    }
     transcript = (
         TranscriptResponse.model_validate(meeting.transcript)
-        if include_transcript and getattr(meeting, "transcript", None) is not None
+        if include_transcript and meeting.transcript is not None
         else None
     )
     return MeetingResponse(
         id=meeting.id,
-        title=meeting.title,
+        title=_readable_title(meeting.title),
         status=meeting.status,
         created_at=meeting.created_at,
         updated_at=meeting.updated_at,
@@ -180,10 +213,28 @@ def _to_meeting_response(
         processing_completed_at=meeting.processing_completed_at,
         last_error=meeting.last_error,
         audio=AudioUploadResponse.model_validate(meeting.audio)
-        if getattr(meeting, "audio", None) is not None
+        if meeting.audio is not None
         else None,
         transcript=transcript,
-        summary=summary_preview,
+        summary=(
+            MeetingSummaryPreview(
+                objective=summary.objective,
+                summary=summary.summary,
+                tasks_count=tasks_count,
+            )
+            if summary is not None
+            else None
+        ),
+        duration_seconds=meeting.audio.duration_seconds if meeting.audio else None,
+        summary_preview=(
+            _short_summary(summary.summary) or _short_summary(summary.objective)
+            if summary is not None
+            else None
+        ),
+        tasks_count=tasks_count,
+        decisions_count=len(summary.decisions or []) if summary is not None else 0,
+        exports=MeetingExports.model_validate(exports),
+        source=_meeting_source(meeting),
     )
 
 
@@ -199,7 +250,7 @@ def create_meeting(
     meeting_service: MeetingService = Depends(get_meeting_service),
 ) -> MeetingResponse:
     meeting = meeting_service.create(meeting_in, user_id=current_user.id)
-    return MeetingResponse.model_validate(meeting)
+    return _to_meeting_response(meeting, include_transcript=False)
 
 
 @router.get(
@@ -253,7 +304,7 @@ def list_user_tasks(
         GlobalTaskItemResponse(
             id=task.id,
             meeting_id=task.meeting_id,
-            meeting_title=meeting_title,
+            meeting_title=_readable_title(meeting_title),
             meeting_status=meeting_status,
             description=task.description,
             responsible=task.responsible,
@@ -283,6 +334,28 @@ def get_meeting(
             detail=f"Reunião com ID {meeting_id} não encontrada.",
         )
     return _to_meeting_response(meeting, include_transcript=True)
+
+
+@router.patch(
+    "/{meeting_id}",
+    response_model=MeetingResponse,
+    summary="Renomear reunião",
+)
+def rename_meeting(
+    meeting_id: int,
+    payload: MeetingTitleUpdate,
+    current_user: User = Depends(get_current_user),
+    meeting_repo: MeetingRepository = Depends(get_meeting_repository),
+) -> MeetingResponse:
+    validate_meeting_id(meeting_id)
+    meeting = meeting_repo.get_by_id_and_user(meeting_id, current_user.id)
+    if meeting is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Reunião com ID {meeting_id} não encontrada.",
+        )
+    meeting_repo.rename(meeting, payload.title)
+    return _to_meeting_response(meeting, include_transcript=False)
 
 
 @router.delete(
@@ -765,9 +838,7 @@ def process_meeting_async(
     meeting_repo: MeetingRepository = Depends(get_meeting_repository),
     audio_repo: AudioRepository = Depends(get_audio_repository),
     storage_service: AudioStorageService = Depends(get_audio_storage_service),
-    job_dispatcher: Callable[..., None] = Depends(
-        get_meeting_job_dispatcher
-    ),
+    job_dispatcher: Callable[..., None] = Depends(get_meeting_job_dispatcher),
 ) -> MeetingProcessResponse:
     validate_meeting_id(meeting_id)
     meeting = meeting_repo.get_by_id_and_user(meeting_id, current_user.id)
@@ -800,8 +871,11 @@ def process_meeting_async(
             detail=f"A reunião com ID {meeting_id} já está em processamento.",
         )
 
-    options_dict = options.model_dump(exclude_none=True) if options else None
-    meeting.processing_options = options_dict
+    options_dict = options.model_dump(exclude_none=True) if options else {}
+    stored_source = (meeting.processing_options or {}).get("source")
+    if stored_source in ("recording", "upload"):
+        options_dict.setdefault("source", stored_source)
+    meeting.processing_options = options_dict or None
     meeting_repo.db.add(meeting)
     meeting_repo.db.commit()
 
@@ -981,7 +1055,7 @@ def retry_meeting(
         )
     else:
         enqueue_meeting_processing(meeting_id, background_tasks)
-    return MeetingResponse.model_validate(meeting)
+    return _to_meeting_response(meeting)
 
 
 @router.get(

@@ -74,12 +74,23 @@ export async function retryMeeting(meetingId: number): Promise<Meeting> {
   })
 }
 
-export async function fetchMeetingStats(): Promise<MeetingStats> {
-  return request<MeetingStats>('/meetings/stats')
+export async function fetchMeetingStats({
+  signal,
+}: { signal?: AbortSignal } = {}): Promise<MeetingStats> {
+  return request<MeetingStats>('/meetings/stats', { signal })
 }
 
-export async function fetchAllTasks(): Promise<GlobalTaskItem[]> {
-  return request<GlobalTaskItem[]>('/meetings/tasks')
+export async function fetchAllTasks({ signal }: { signal?: AbortSignal } = {}): Promise<
+  GlobalTaskItem[]
+> {
+  return request<GlobalTaskItem[]>('/meetings/tasks', { signal })
+}
+
+export async function renameMeeting(meetingId: number, title: string): Promise<Meeting> {
+  return request<Meeting>(`/meetings/${meetingId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ title }),
+  })
 }
 
 export async function deleteMeeting(meetingId: number): Promise<void> {

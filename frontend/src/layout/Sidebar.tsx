@@ -1,6 +1,5 @@
-import React from 'react'
-import { NavLink, useNavigate, Link } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import React, { useId, useRef, useState } from 'react'
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutGrid,
   MessagesSquare,
@@ -8,13 +7,13 @@ import {
   AudioLines,
   Settings,
   Plus,
-  LogOut,
-  LogIn,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react'
 import { ZumoLogo } from '../components/ZumoLogo'
 import { Button } from '../components/ui/Button'
-import { useAuth } from '../contexts/AuthContext'
-import { fetchSystemStatus } from '../api/system'
+import { SlidingNav } from '../components/ui/SlidingNav'
+import { Tooltip } from '../components/ui/Tooltip'
 import { cn } from '../lib/utils'
 
 interface NavItem {
@@ -31,175 +30,199 @@ const navItems: NavItem[] = [
   { name: 'Configurações', to: '/settings', icon: Settings },
 ]
 
-function formatLlmProviderLabel(provider?: string | null): string {
-  switch ((provider || '').toLowerCase()) {
-    case 'openai':
-      return 'OpenAI'
-    case 'groq':
-      return 'Groq'
-    case 'anthropic':
-      return 'Anthropic'
-    case 'gemini':
-    default:
-      return 'Gemini'
-  }
+interface AppNavigationProps {
+  onNavigate?: () => void
+  compact?: boolean
+  suppressTooltipHover?: boolean
+  headerAction?: React.ReactNode
 }
 
-export const Sidebar: React.FC = () => {
+export const AppNavigation: React.FC<AppNavigationProps> = ({
+  onNavigate,
+  compact = false,
+  suppressTooltipHover,
+  headerAction,
+}) => {
   const navigate = useNavigate()
-  const { user, logout } = useAuth()
-  const { data: systemStatus, isError: isSystemError } = useQuery({
-    queryKey: ['system-status'],
-    queryFn: fetchSystemStatus,
-    retry: 1,
-    staleTime: 30_000,
-  })
+  const { pathname } = useLocation()
+
+  const handleLinkClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (
+      !event.defaultPrevented &&
+      event.button === 0 &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.shiftKey &&
+      !event.altKey
+    ) {
+      onNavigate?.()
+    }
+  }
 
   return (
-    <aside className="w-56 bg-surface shrink-0 min-h-screen flex flex-col px-3.5 py-4 select-none border-r border-[#DCE2FB]">
+    <>
       {/* Brand Header */}
-      <div className="flex items-center justify-between mb-5 px-2">
-        <NavLink
-          to="/meetings"
-          className="hover:opacity-90 transition-opacity focus:outline-hidden"
+      <div
+        className={cn(
+          'mb-5 flex items-center gap-2',
+          compact ? 'flex-col' : 'justify-between'
+        )}
+      >
+        <Tooltip
+          label="Zumo, Dashboard"
+          enabled={compact}
+          suppressHover={suppressTooltipHover}
         >
-          <ZumoLogo size="sm" />
-        </NavLink>
+          <Link
+            to="/dashboard"
+            onClick={handleLinkClick}
+            aria-label="Zumo, Dashboard"
+            className={cn(
+              'min-w-0 rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
+              compact
+                ? 'hover:[&>img]:opacity-90 motion-safe:[&>img]:transition-opacity'
+                : 'hover:opacity-90 motion-safe:transition-opacity'
+            )}
+          >
+            {compact ? (
+              <img
+                src={import.meta.env.BASE_URL + 'zumo-favicon.png'}
+                alt=""
+                width={601}
+                height={590}
+                className="block h-7 w-auto"
+              />
+            ) : (
+              <ZumoLogo size="sm" alt="" />
+            )}
+          </Link>
+        </Tooltip>
+        {headerAction}
       </div>
 
       {/* Main Action Button */}
       <div className="mb-4">
-        <Button
-          onClick={() => navigate('/meetings/new')}
-          leftIcon={<Plus className="w-3.5 h-3.5 stroke-[2.5]" />}
-          className="w-full h-9 justify-center font-semibold text-xs shadow-sm"
+        <Tooltip
+          label="Nova Reunião"
+          enabled={compact}
+          suppressHover={suppressTooltipHover}
         >
-          Nova Reunião
-        </Button>
+          <Button
+            onClick={() => {
+              navigate('/meetings/new')
+              onNavigate?.()
+            }}
+            aria-label={compact ? 'Nova Reunião' : undefined}
+            leftIcon={
+              <Plus aria-hidden="true" className="h-3.5 w-3.5 shrink-0 stroke-[2.5]" />
+            }
+            className={cn(
+              'h-9 w-full justify-center text-xs font-semibold shadow-sm',
+              compact ? 'gap-0 px-0' : 'px-2 [&>span]:truncate'
+            )}
+          >
+            {compact ? null : 'Nova Reunião'}
+          </Button>
+        </Tooltip>
       </div>
 
       {/* Navigation Links */}
-      <nav className="flex-1 space-y-0.5">
+      <SlidingNav
+        label="Navegação do aplicativo"
+        locationKey={pathname}
+        className="flex flex-1 flex-col gap-0.5 [&>.sliding-nav-indicator]:max-w-full"
+        indicatorClassName="bg-brand/15"
+      >
         {navItems.map((item) => {
           const Icon = item.icon
           return (
-            <NavLink
+            <Tooltip
               key={item.to}
-              to={item.to}
-              className={({ isActive }) =>
-                cn(
-                  'flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-semibold transition-all duration-150',
-                  isActive
-                    ? 'bg-primary-btn text-white shadow-xs'
-                    : 'text-ink-light hover:text-ink hover:bg-slate-200/50'
-                )
-              }
+              label={item.name}
+              enabled={compact}
+              suppressHover={suppressTooltipHover}
             >
-              <Icon className="w-4 h-4 stroke-[2]" />
-              <span>{item.name}</span>
-            </NavLink>
+              <NavLink
+                to={item.to}
+                onClick={handleLinkClick}
+                aria-label={compact ? item.name : undefined}
+                className={({ isActive }) =>
+                  cn(
+                    'flex items-center rounded-xl py-2 text-[13px] font-semibold motion-safe:transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-btn',
+                    compact ? 'justify-center' : 'gap-3 px-3',
+                    isActive
+                      ? 'text-brand-dark hover:bg-brand/5 active:bg-brand/10'
+                      : 'text-ink-light hover:text-ink hover:bg-slate-200/50 active:bg-surface-hover'
+                  )
+                }
+              >
+                <Icon aria-hidden="true" className="h-4 w-4 shrink-0 stroke-[2]" />
+                <span className={compact ? 'sr-only' : 'truncate'}>{item.name}</span>
+              </NavLink>
+            </Tooltip>
           )
         })}
-      </nav>
+      </SlidingNav>
+    </>
+  )
+}
 
-      {/* Bottom Shortcuts / Status */}
-      <div className="pt-3 border-t border-slate-200/60 mb-2.5 px-1">
-        <Link
-          to="/settings?tab=integracoes"
-          className="block bg-white/60 hover:bg-white border border-slate-200/80 rounded-xl p-2.5 transition-colors"
-        >
-          <div className="flex items-center gap-1.5">
-            <span
-              className={cn(
-                'w-2 h-2 rounded-full shrink-0',
-                isSystemError
-                  ? 'bg-rose-500'
-                  : systemStatus?.stt_mode === 'groq'
-                    ? 'bg-emerald-500'
-                    : 'bg-brand'
-              )}
-            />
-            <p className="text-[11px] font-semibold text-ink truncate">
-              {isSystemError
-                ? 'Backend Indisponível'
-                : systemStatus?.stt_mode === 'groq'
-                  ? 'Groq Cloud Ativo'
-                  : 'Whisper Local Ativo'}
-            </p>
-          </div>
-          <p className="text-[10px] text-muted mt-0.5 leading-snug">
-            {isSystemError
-              ? 'Verifique o servidor na porta 8000.'
-              : systemStatus?.stt_mode === 'groq'
-                ? systemStatus.stt_source === 'user'
-                  ? 'Usando sua chave API pessoal.'
-                  : 'Usando chave configurada no servidor.'
-                : `Modelo ${systemStatus?.whisper_model || 'small'} local.`}
-          </p>
-          {!isSystemError && systemStatus && (
-            <p
-              className={cn(
-                'text-[10px] mt-1 pt-1 border-t border-slate-200/70 leading-snug truncate',
-                systemStatus.llm_configured
-                  ? 'text-muted'
-                  : 'text-amber-700 font-semibold'
-              )}
-            >
-              {systemStatus.llm_configured
-                ? systemStatus.llm_source === 'user'
-                  ? `Resumo: ${formatLlmProviderLabel(systemStatus.llm_provider)} (chave pessoal)`
-                  : `Resumo: ${formatLlmProviderLabel(systemStatus.llm_provider)} (servidor)`
-                : 'Resumo: configure uma chave de IA'}
-            </p>
-          )}
-        </Link>
-      </div>
+export const Sidebar: React.FC = () => {
+  const sidebarId = useId()
+  const [expanded, setExpanded] = useState(true)
+  const [suppressTooltipHover, setSuppressTooltipHover] = useState(false)
+  const pointerInside = useRef(false)
+  const toggleLabel = expanded ? 'Recolher barra lateral' : 'Expandir barra lateral'
 
-      {/* User / Workspace Footer */}
-      <div className="pt-3 border-t border-slate-200/40 px-1.5 flex items-center justify-between gap-2 text-xs text-muted">
-        {user ? (
-          <>
-            <div className="flex items-center gap-2 min-w-0 flex-1">
-              {user.picture_url ? (
-                <img
-                  src={user.picture_url}
-                  alt={user.name}
-                  className="w-7 h-7 rounded-full object-cover shrink-0 border border-slate-200"
-                />
-              ) : (
-                <div className="w-7 h-7 rounded-full bg-brand/10 text-brand flex items-center justify-center font-bold text-[11px] shrink-0">
-                  {user.name.charAt(0).toUpperCase()}
-                </div>
-              )}
-              <div className="flex-1 min-w-0">
-                <p className="truncate font-semibold text-ink leading-tight">
-                  {user.name}
-                </p>
-                <p className="text-[10px] text-muted truncate">Conectado</p>
-              </div>
-            </div>
+  return (
+    <aside
+      id={sidebarId}
+      onPointerEnter={(event) => {
+        if (event.pointerType !== 'touch') pointerInside.current = true
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType === 'touch') return
+
+        pointerInside.current = false
+        setSuppressTooltipHover(false)
+      }}
+      className={cn(
+        'relative z-10 hidden min-h-screen shrink-0 select-none flex-col border-r border-[#DCE2FB] bg-surface px-3.5 py-4 motion-safe:transition-[width] motion-safe:duration-200 motion-safe:ease-out md:flex',
+        expanded ? 'w-56' : 'w-16'
+      )}
+    >
+      <AppNavigation
+        compact={!expanded}
+        suppressTooltipHover={suppressTooltipHover}
+        headerAction={
+          <Tooltip label={toggleLabel} suppressHover={suppressTooltipHover}>
             <button
               type="button"
-              onClick={async () => {
-                await logout()
-                navigate('/login')
+              aria-label={toggleLabel}
+              aria-expanded={expanded}
+              aria-controls={sidebarId}
+              onClick={() => {
+                setSuppressTooltipHover(pointerInside.current)
+                setExpanded((current) => !current)
               }}
-              title="Sair da conta"
-              className="p-1.5 rounded-lg text-muted hover:text-rose-600 hover:bg-rose-50 transition-colors shrink-0 cursor-pointer"
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-ink-light hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand motion-safe:transition-colors"
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <span className="t-icon-swap h-4 w-4">
+                <PanelLeftClose
+                  aria-hidden="true"
+                  data-active={expanded}
+                  className="t-icon h-4 w-4"
+                />
+                <PanelLeftOpen
+                  aria-hidden="true"
+                  data-active={!expanded}
+                  className="t-icon h-4 w-4"
+                />
+              </span>
             </button>
-          </>
-        ) : (
-          <Link
-            to="/login"
-            className="flex items-center justify-between w-full p-1 rounded-lg text-xs font-semibold text-brand hover:underline"
-          >
-            <span>Fazer login</span>
-            <LogIn className="w-3.5 h-3.5" />
-          </Link>
-        )}
-      </div>
+          </Tooltip>
+        }
+      />
     </aside>
   )
 }

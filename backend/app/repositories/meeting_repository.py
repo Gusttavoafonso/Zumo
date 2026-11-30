@@ -11,6 +11,27 @@ from app.models.task import Task
 from app.models.transcript import Transcript
 
 
+def _meeting_card_options():
+    return (
+        selectinload(Meeting.audio),
+        selectinload(Meeting.summary),
+        selectinload(Meeting.tasks),
+        selectinload(Meeting.integration_deliveries),
+    )
+
+
+def _meeting_list_order():
+    return (
+        case(
+            (Meeting.status.in_(IN_PROGRESS_STATUSES), 0),
+            (Meeting.status == MeetingStatus.FAILED, 1),
+            else_=2,
+        ),
+        Meeting.created_at.desc(),
+        Meeting.id.desc(),
+    )
+
+
 class MeetingRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
@@ -34,9 +55,7 @@ class MeetingRepository:
                 Meeting.user_id == user_id,
             )
             .options(
-                selectinload(Meeting.audio),
-                selectinload(Meeting.summary),
-                selectinload(Meeting.tasks),
+                *_meeting_card_options(),
                 selectinload(Meeting.transcript).selectinload(Transcript.segments),
             )
         )
@@ -46,10 +65,10 @@ class MeetingRepository:
         statement = (
             select(Meeting)
             .options(
-                selectinload(Meeting.audio),
+                *_meeting_card_options(),
                 selectinload(Meeting.transcript).selectinload(Transcript.segments),
             )
-            .order_by(Meeting.created_at.desc())
+            .order_by(*_meeting_list_order())
         )
         return list(self.db.scalars(statement).all())
 
@@ -57,14 +76,14 @@ class MeetingRepository:
         statement = (
             select(Meeting)
             .where(Meeting.user_id == user_id)
-            .options(
-                selectinload(Meeting.audio),
-                selectinload(Meeting.summary),
-                selectinload(Meeting.tasks),
-            )
-            .order_by(Meeting.created_at.desc())
+            .options(*_meeting_card_options())
+            .order_by(*_meeting_list_order())
         )
         return list(self.db.scalars(statement).all())
+
+    def rename(self, meeting: Meeting, title: str) -> None:
+        meeting.title = title
+        self.db.commit()
 
     def delete(self, meeting: Meeting) -> None:
         self.db.delete(meeting)
@@ -119,12 +138,8 @@ class MeetingRepository:
             self.db.scalars(
                 select(Meeting)
                 .where(Meeting.user_id == user_id)
-                .options(
-                    selectinload(Meeting.audio),
-                    selectinload(Meeting.summary),
-                    selectinload(Meeting.tasks),
-                )
-                .order_by(Meeting.created_at.desc(), Meeting.id.desc())
+                .options(*_meeting_card_options())
+                .order_by(*_meeting_list_order())
                 .limit(5)
             ).all()
         )
@@ -138,9 +153,7 @@ class MeetingRepository:
             "recent_meetings": recent_meetings,
         }
 
-    def list_tasks_by_user(
-        self, user_id: int
-    ) -> list[tuple[Task, str, MeetingStatus]]:
+    def list_tasks_by_user(self, user_id: int) -> list[tuple[Task, str, MeetingStatus]]:
         stmt = (
             select(Task, Meeting.title, Meeting.status)
             .join(Meeting, Task.meeting_id == Meeting.id)
@@ -152,10 +165,7 @@ class MeetingRepository:
                 Task.id.asc(),
             )
         )
-        return [
-            (row[0], row[1], row[2])
-            for row in self.db.execute(stmt).all()
-        ]
+        return [(row[0], row[1], row[2]) for row in self.db.execute(stmt).all()]
 
     def create(
         self,

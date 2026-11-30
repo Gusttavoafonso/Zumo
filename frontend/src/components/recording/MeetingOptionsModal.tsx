@@ -37,8 +37,12 @@ export const MeetingOptionsModal: React.FC<MeetingOptionsModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/40 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-lg w-full overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div
+        aria-hidden="true"
+        className="modal-backdrop-enter absolute inset-0 bg-ink/40 backdrop-blur-xs"
+      />
+      <div className="modal-panel-enter relative bg-white rounded-2xl border border-slate-200 shadow-xl max-w-lg w-full overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
           <div className="flex items-center gap-2.5">
@@ -49,9 +53,6 @@ export const MeetingOptionsModal: React.FC<MeetingOptionsModalProps> = ({
               <h3 className="font-sans text-lg font-semibold text-ink">
                 Opções da reunião
               </h3>
-              <p className="text-xs text-muted">
-                Configurações do pipeline de IA e transcrição
-              </p>
             </div>
           </div>
           <button
@@ -96,8 +97,7 @@ export const MeetingOptionsModal: React.FC<MeetingOptionsModalProps> = ({
                 Transcrição contínua por chunks
               </p>
               <p className="text-[11px] text-ink-light leading-snug mt-0.5">
-                A transcrição opera em fluxo cronológico contínuo por blocos de áudio, sem
-                separação ou identificação por oradores.
+                Transcreve blocos em ordem cronológica, sem identificar quem falou.
               </p>
             </div>
           </div>
@@ -119,7 +119,7 @@ export const MeetingOptionsModal: React.FC<MeetingOptionsModalProps> = ({
                 }`}
               >
                 <p className="font-semibold text-ink mb-0.5">Automático / Groq</p>
-                <p className="text-[10px] text-muted">Nuvem ultra-rápida (recomendado)</p>
+                <p className="text-[10px] text-muted">Nuvem (recomendado)</p>
               </button>
 
               <button
@@ -151,7 +151,7 @@ export const MeetingOptionsModal: React.FC<MeetingOptionsModalProps> = ({
                     Extração automática de tarefas
                   </p>
                   <p className="text-[11px] text-muted">
-                    Detecta planos de ação, responsáveis e prazos
+                    Identifica responsáveis e prazos.
                   </p>
                 </div>
               </div>
@@ -176,7 +176,7 @@ export const MeetingOptionsModal: React.FC<MeetingOptionsModalProps> = ({
                     Enviar para integrações conectadas
                   </p>
                   <p className="text-[11px] text-muted">
-                    Publica o resumo nos provedores ativos (Discord, Notion e Obsidian)
+                    Publica o resumo no Discord, Notion ou Obsidian, se conectados.
                   </p>
                 </div>
               </div>
