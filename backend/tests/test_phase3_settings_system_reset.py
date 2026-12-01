@@ -30,16 +30,24 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 
-def test_settings_integrations_crud_masks_secrets_and_validates_obsidian(
-    make_auth_client, tmp_path
-) -> None:
+def test_settings_integrations_crud_masks_secrets(make_auth_client) -> None:
     alice_client, _alice = make_auth_client(email="alice_s@example.com", name="Alice")
     bob_client, _bob = make_auth_client(email="bob_s@example.com", name="Bob")
 
     res_init = alice_client.get("/settings/integrations")
     assert res_init.status_code == 200
     body_init = res_init.json()
-    assert set(body_init.keys()) == {"discord", "notion", "obsidian", "groq", "llm"}
+    assert set(body_init.keys()) == {"discord", "notion", "groq", "llm"}
+
+    assert "vault_path" not in body_init["discord"]
+    assert "notes_folder" not in body_init["discord"]
+    assert (
+        alice_client.put(
+            "/settings/integrations/obsidian", json={"enabled": True}
+        ).status_code
+        == 405
+    )
+    assert alice_client.post("/settings/integrations/obsidian/test").status_code == 404
 
     # Discord PUT + máscara
     res_disc = alice_client.put(
@@ -79,31 +87,6 @@ def test_settings_integrations_crud_masks_secrets_and_validates_obsidian(
     assert res_notion.json()["api_key_masked"] == "secr...cdef"
     assert "secret_1234567890abcdef" not in res_notion.text
 
-    # Obsidian traversal rejeitado
-    res_obs_bad = alice_client.put(
-        "/settings/integrations/obsidian",
-        json={"enabled": True, "vault_path": str(tmp_path), "notes_folder": "../fora"},
-    )
-    assert res_obs_bad.status_code == 422
-
-    res_obs_abs = alice_client.put(
-        "/settings/integrations/obsidian",
-        json={"enabled": True, "vault_path": str(tmp_path), "notes_folder": "/etc"},
-    )
-    assert res_obs_abs.status_code == 422
-
-    # Obsidian válido
-    res_obs_ok = alice_client.put(
-        "/settings/integrations/obsidian",
-        json={
-            "enabled": True,
-            "vault_path": str(tmp_path),
-            "notes_folder": "Reuniões",
-        },
-    )
-    assert res_obs_ok.status_code == 200
-    assert res_obs_ok.json()["vault_path"] == str(tmp_path)
-
     # Groq PUT
     res_groq = alice_client.put(
         "/settings/integrations/groq",
@@ -125,7 +108,7 @@ def test_settings_integrations_crud_masks_secrets_and_validates_obsidian(
 
 
 def test_settings_integrations_test_endpoints(
-    make_auth_client, monkeypatch: pytest.MonkeyPatch, tmp_path
+    make_auth_client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     alice_client, _ = make_auth_client(email="tester@example.com", name="Tester")
 
@@ -143,17 +126,6 @@ def test_settings_integrations_test_endpoints(
     )
     assert alice_client.post("/settings/integrations/discord/test").json()["ok"] is True
 
-    # Obsidian test
-    vault = tmp_path / "vault"
-    vault.mkdir()
-    alice_client.put(
-        "/settings/integrations/obsidian",
-        json={"enabled": True, "vault_path": str(vault), "notes_folder": "Meetings"},
-    )
-    obs_test = alice_client.post("/settings/integrations/obsidian/test").json()
-    assert obs_test["ok"] is True
-    assert (vault / "Meetings").is_dir()
-
     # Notion test (data_sources primeiro, com fallback em 404/AttributeError)
     alice_client.put(
         "/settings/integrations/notion",
@@ -164,9 +136,7 @@ def test_settings_integrations_test_endpoints(
         },
     )
     fake_notion = MagicMock()
-    monkeypatch.setattr(
-        "app.api.v1.settings.NotionClient", lambda auth: fake_notion
-    )
+    monkeypatch.setattr("app.api.v1.settings.NotionClient", lambda auth: fake_notion)
     assert alice_client.post("/settings/integrations/notion/test").json()["ok"] is True
     fake_notion.data_sources.retrieve.assert_called_once_with(
         data_source_id="11111111-1111-1111-1111-111111111111"

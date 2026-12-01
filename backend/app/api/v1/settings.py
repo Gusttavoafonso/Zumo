@@ -1,10 +1,7 @@
 from __future__ import annotations
 
 import logging
-import os
 import re
-import tempfile
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 from uuid import UUID
@@ -21,7 +18,6 @@ from app.core.config import (
     DEFAULT_LLM_MODEL,
     DEFAULT_LLM_MODELS,
     DEFAULT_LLM_PROVIDER,
-    DEFAULT_OBSIDIAN_NOTES_FOLDER,
     SUPPORTED_LLM_PROVIDERS,
     settings,
 )
@@ -43,7 +39,6 @@ from app.schemas.settings import (
     LLMIntegrationUpdate,
     LLMProviderItem,
     NotionIntegrationUpdate,
-    ObsidianIntegrationUpdate,
     ProviderName,
 )
 
@@ -51,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
-ALLOWED_PROVIDERS: set[str] = {"discord", "notion", "obsidian", "groq", "llm"}
+ALLOWED_PROVIDERS: set[str] = {"discord", "notion", "groq", "llm"}
 _LLM_MODEL_RE = re.compile(r"^[a-zA-Z0-9._-]+(?:/[a-zA-Z0-9._-]+)*$")
 
 
@@ -199,9 +194,7 @@ def _build_status_item(
                 webhook_preview=_mask_webhook_url(url) if url else None,
             )
         env_url = (
-            str(settings.discord_webhook_url)
-            if settings.discord_webhook_url
-            else None
+            str(settings.discord_webhook_url) if settings.discord_webhook_url else None
         )
         return IntegrationStatusItem(
             provider="discord",
@@ -229,43 +222,9 @@ def _build_status_item(
             provider="notion",
             enabled=bool(settings.notion_enabled),
             is_configured=bool(env_key and env_db),
-            source="env"
-            if (settings.notion_enabled or env_key or env_db)
-            else "none",
+            source="env" if (settings.notion_enabled or env_key or env_db) else "none",
             api_key_masked=_mask_secret(env_key),
             database_id=env_db,
-        )
-
-    if provider == "obsidian":
-        if row is not None:
-            vault = cfg.get("vault_path") or (
-                str(settings.obsidian_vault_path)
-                if settings.obsidian_vault_path
-                else None
-            )
-            folder = cfg.get("notes_folder") or settings.obsidian_notes_folder
-            return IntegrationStatusItem(
-                provider="obsidian",
-                enabled=row.enabled,
-                is_configured=bool(vault),
-                source="user",
-                vault_path=vault,
-                notes_folder=folder,
-            )
-        env_vault = (
-            str(settings.obsidian_vault_path)
-            if settings.obsidian_vault_path
-            else None
-        )
-        return IntegrationStatusItem(
-            provider="obsidian",
-            enabled=bool(settings.obsidian_enabled),
-            is_configured=bool(env_vault),
-            source="env"
-            if (settings.obsidian_enabled or env_vault)
-            else "none",
-            vault_path=env_vault,
-            notes_folder=settings.obsidian_notes_folder,
         )
 
     if provider == "llm":
@@ -354,7 +313,6 @@ def get_integrations_settings(
     return IntegrationsSettingsResponse(
         discord=_build_status_item("discord", rows.get("discord")),
         notion=_build_status_item("notion", rows.get("notion")),
-        obsidian=_build_status_item("obsidian", rows.get("obsidian")),
         groq=_build_status_item("groq", rows.get("groq")),
         llm=_build_status_item("llm", rows.get("llm")),
     )
@@ -425,44 +383,6 @@ def update_notion_integration(
         db, current_user.id, "notion", enabled=payload.enabled, config=new_cfg
     )
     return _build_status_item("notion", row)
-
-
-@router.put(
-    "/integrations/obsidian",
-    response_model=IntegrationStatusItem,
-    summary="Salvar configuração do Obsidian do usuário",
-)
-def update_obsidian_integration(
-    payload: ObsidianIntegrationUpdate,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_session),
-) -> IntegrationStatusItem:
-    existing = _get_user_integration(db, current_user.id, "obsidian")
-    existing_cfg = _read_decrypted_config(existing)
-
-    vault_path = payload.vault_path or existing_cfg.get("vault_path")
-    notes_folder = (
-        payload.notes_folder
-        or existing_cfg.get("notes_folder")
-        or DEFAULT_OBSIDIAN_NOTES_FOLDER
-    )
-
-    eff_vault = vault_path or (
-        str(settings.obsidian_vault_path) if settings.obsidian_vault_path else None
-    )
-    if payload.enabled and not eff_vault:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Informe o caminho do vault do Obsidian para ativar a integração.",
-        )
-
-    new_cfg: dict[str, Any] = {"notes_folder": notes_folder}
-    if vault_path:
-        new_cfg["vault_path"] = vault_path
-    row = _upsert_user_integration(
-        db, current_user.id, "obsidian", enabled=payload.enabled, config=new_cfg
-    )
-    return _build_status_item("obsidian", row)
 
 
 @router.put(
@@ -581,9 +501,7 @@ def delete_integration(
             cfg = _read_decrypted_config(row)
             providers_map = _extract_llm_providers_map(cfg)
             providers_map.pop(sub, None)
-            remaining = {
-                k: v for k, v in providers_map.items() if v.get("api_key")
-            }
+            remaining = {k: v for k, v in providers_map.items() if v.get("api_key")}
             if not remaining:
                 db.delete(row)
                 db.commit()
@@ -643,33 +561,22 @@ def test_integration(
             cfg.get("api_key") or _secret_value(settings.notion_token),
             cfg.get("database_id") or settings.notion_database_id,
         )
-    if provider_name == "obsidian":
-        return _test_obsidian(
-            cfg.get("vault_path")
-            or (
-                str(settings.obsidian_vault_path)
-                if settings.obsidian_vault_path
-                else None
-            ),
-            cfg.get("notes_folder") or settings.obsidian_notes_folder,
-        )
     if provider_name == "llm":
         providers_map = _extract_llm_providers_map(cfg)
         target_provider = (
             llm_provider.strip().lower()
             if llm_provider and llm_provider.strip()
             else str(
-                cfg.get("llm_provider")
-                or settings.llm_provider
-                or DEFAULT_LLM_PROVIDER
+                cfg.get("llm_provider") or settings.llm_provider or DEFAULT_LLM_PROVIDER
             )
             .strip()
             .lower()
         )
         sub_cfg = providers_map.get(target_provider, {})
-        env_matches = target_provider == (
-            settings.llm_provider or DEFAULT_LLM_PROVIDER
-        ).strip().lower()
+        env_matches = (
+            target_provider
+            == (settings.llm_provider or DEFAULT_LLM_PROVIDER).strip().lower()
+        )
         test_key = sub_cfg.get("api_key") or (
             _secret_value(settings.llm_api_key) if env_matches else None
         )
@@ -695,8 +602,7 @@ def _test_discord(webhook_url: str | None) -> IntegrationTestResponse:
             webhook_url,
             json={
                 "content": (
-                    "✅ Teste de conexão do **CortechX Zumo** "
-                    "realizado com sucesso."
+                    "✅ Teste de conexão do **CortechX Zumo** realizado com sucesso."
                 )
             },
             timeout=10.0,
@@ -750,59 +656,6 @@ def _test_notion(
         )
 
 
-def _test_obsidian(
-    vault_path: str | None, notes_folder: str | None
-) -> IntegrationTestResponse:
-    if not vault_path:
-        return IntegrationTestResponse(
-            ok=False, detail="Caminho do vault do Obsidian não configurado."
-        )
-    try:
-        vault = Path(vault_path).expanduser().resolve(strict=True)
-    except OSError:
-        return IntegrationTestResponse(
-            ok=False, detail="O diretório do vault não existe ou não é acessível."
-        )
-    if not vault.is_dir():
-        return IntegrationTestResponse(
-            ok=False, detail="O caminho do vault não é um diretório válido."
-        )
-
-    folder = (notes_folder or DEFAULT_OBSIDIAN_NOTES_FOLDER).strip()
-    parts = folder.replace("\\", "/").split("/")
-    if (
-        folder.startswith(("/", "\\"))
-        or any(part in {".", ".."} for part in parts)
-        or ":" in parts[0]
-    ):
-        return IntegrationTestResponse(
-            ok=False, detail="Pasta de notas do Obsidian inválida."
-        )
-
-    notes_dir = (vault / folder).resolve()
-    if not notes_dir.is_relative_to(vault):
-        return IntegrationTestResponse(
-            ok=False, detail="Pasta de notas fora do diretório do vault."
-        )
-
-    try:
-        notes_dir.mkdir(parents=True, exist_ok=True)
-        fd, temp_name = tempfile.mkstemp(
-            prefix=".zumo-test-", suffix=".tmp", dir=notes_dir
-        )
-        os.close(fd)
-        Path(temp_name).unlink(missing_ok=True)
-        return IntegrationTestResponse(
-            ok=True, detail=f"Vault gravável verificado em {notes_dir}."
-        )
-    except OSError as exc:
-        err = exc.strerror or exc
-        return IntegrationTestResponse(
-            ok=False,
-            detail=f"Sem permissão de escrita no vault: {err}.",
-        )
-
-
 def _test_groq(api_key: str | None) -> IntegrationTestResponse:
     if not api_key or not api_key.strip():
         return IntegrationTestResponse(
@@ -851,9 +704,7 @@ def _test_llm(
             ok=False, detail="Chave de API de LLM não configurada."
         )
     clean_key = api_key.strip()
-    raw_model = (
-        model or DEFAULT_LLM_MODELS.get(normalized, DEFAULT_LLM_MODEL)
-    ).strip()
+    raw_model = (model or DEFAULT_LLM_MODELS.get(normalized, DEFAULT_LLM_MODEL)).strip()
     clean_model = (
         raw_model[len("models/") :]
         if normalized == "gemini" and raw_model.startswith("models/")

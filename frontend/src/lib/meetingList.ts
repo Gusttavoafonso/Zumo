@@ -14,7 +14,6 @@ export type MeetingSort = 'recent' | 'duration'
 const labels = ['Em andamento/Atenção', 'Hoje', 'Esta semana', 'Este mês', 'Anteriores']
 
 export const meetingProviders = [
-  { id: 'obsidian', label: 'Obsidian' },
   { id: 'notion', label: 'Notion' },
   { id: 'discord', label: 'Discord' },
 ] as const

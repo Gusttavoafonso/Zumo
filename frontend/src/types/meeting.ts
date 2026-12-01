@@ -12,7 +12,7 @@ export function isMeetingInProgress(status: MeetingStatus) {
 }
 
 export type MeetingSource = 'recording' | 'upload'
-export type MeetingExportStatus = 'synced' | 'pending' | 'failed'
+export type MeetingExportStatus = 'synced' | 'pending' | 'failed' | 'not_attempted'
 export type MeetingExports = Record<
   'obsidian' | 'notion' | 'discord',
   MeetingExportStatus

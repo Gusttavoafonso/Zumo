@@ -38,6 +38,7 @@ import { MeetingAudioPlayer } from '../components/MeetingAudioPlayer'
 import { cn, formatBytes, formatMeetingDate, formatSecondsToTime } from '../lib/utils'
 import type { SummaryResponse } from '../types/meeting'
 import { buildMarkdownExport } from '../lib/meetingMarkdown'
+import { buildObsidianUri, meetingMarkdownFilename } from '../lib/obsidian'
 
 export const MeetingDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>()
@@ -103,7 +104,7 @@ export const MeetingDetails: React.FC = () => {
     }
   }, [statusData?.status, meeting?.status, meeting?.title, meetingId, queryClient])
 
-  const { data: summaryData } = useQuery({
+  const { data: summaryData, isLoading: isLoadingSummary } = useQuery({
     queryKey: ['meeting-summary', meetingId],
     queryFn: () => fetchMeetingSummary(meetingId),
     enabled: !isNaN(meetingId) && meetingId > 0 && meeting?.status === 'completed',
@@ -307,16 +308,24 @@ export const MeetingDetails: React.FC = () => {
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
-    const safeTitle = meeting.title
-      .toLowerCase()
-      .replace(/[^a-z0-9-_]+/gi, '-')
-      .replace(/^-|-$/g, '')
     a.href = url
-    a.download = `${safeTitle || `reuniao-${meeting.id}`}.md`
+    a.download = meetingMarkdownFilename(meeting)
     document.body.appendChild(a)
     a.click()
     a.remove()
     URL.revokeObjectURL(url)
+  }
+
+  const handleOpenObsidian = () => {
+    setActionError(null)
+    try {
+      const markdown = buildMarkdownExport(meeting, fullSummary)
+      window.location.assign(buildObsidianUri(meeting, markdown))
+    } catch {
+      setActionError(
+        'Não foi possível abrir o Obsidian. Baixe o Markdown para importar a nota.'
+      )
+    }
   }
 
   const handleCopyTranscript = async () => {
@@ -336,9 +345,12 @@ export const MeetingDetails: React.FC = () => {
   }
 
   const deliveries = integrationsData?.integrations ?? []
+  const serverDeliveries = deliveries.filter(
+    ({ provider }) => provider === 'discord' || provider === 'notion'
+  )
   const hasRetryableDelivery =
-    deliveries.length === 0 ||
-    deliveries.some((d) => d.status === 'failed' || d.status === 'pending')
+    serverDeliveries.length === 0 ||
+    serverDeliveries.some((d) => d.status === 'failed' || d.status === 'pending')
 
   return (
     <div className="flex-1 px-8 py-10 max-w-5xl mx-auto w-full">
@@ -382,15 +394,20 @@ export const MeetingDetails: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {(fullSummary || meeting.transcript) && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleDownloadMarkdown}
-              leftIcon={<Download className="w-3.5 h-3.5" />}
-            >
-              Baixar .md
-            </Button>
+          {(fullSummary || meeting.transcript) && !isLoadingSummary && (
+            <>
+              <Button variant="outline" size="sm" onClick={handleOpenObsidian}>
+                Abrir no Obsidian
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleDownloadMarkdown}
+                leftIcon={<Download className="w-3.5 h-3.5" />}
+              >
+                Baixar .md
+              </Button>
+            </>
           )}
 
           {meeting.status === 'failed' && (

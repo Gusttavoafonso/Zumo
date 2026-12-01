@@ -5,9 +5,7 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.core.config import DEFAULT_OBSIDIAN_NOTES_FOLDER
-
-ProviderName = Literal["discord", "notion", "obsidian", "groq", "llm"]
+ProviderName = Literal["discord", "notion", "groq", "llm"]
 LLMProviderType = Literal["gemini", "openai", "groq", "anthropic"]
 
 
@@ -47,35 +45,6 @@ class NotionIntegrationUpdate(BaseModel):
         return _clean_optional_str(value)
 
 
-class ObsidianIntegrationUpdate(BaseModel):
-    enabled: bool
-    vault_path: str | None = Field(default=None, max_length=1024)
-    notes_folder: str | None = Field(default=None, max_length=512)
-
-    @field_validator("vault_path", mode="before")
-    @classmethod
-    def clean_vault_path(cls, value: str | None) -> str | None:
-        return _clean_optional_str(value)
-
-    @field_validator("notes_folder", mode="before")
-    @classmethod
-    def validate_notes_folder(cls, value: str | None) -> str | None:
-        cleaned = _clean_optional_str(value)
-        if cleaned is None:
-            return None
-        parts = cleaned.replace("\\", "/").split("/")
-        if (
-            cleaned.startswith(("/", "\\"))
-            or any(part in {".", ".."} for part in parts)
-            or ":" in parts[0]
-        ):
-            raise ValueError(
-                "A pasta de notas do Obsidian deve ser um caminho relativo "
-                f"seguro dentro do vault (ex: {DEFAULT_OBSIDIAN_NOTES_FOLDER})."
-            )
-        return cleaned
-
-
 class GroqIntegrationUpdate(BaseModel):
     enabled: bool
     api_key: str | None = Field(default=None, max_length=512)
@@ -113,8 +82,6 @@ class IntegrationStatusItem(BaseModel):
     webhook_preview: str | None = None
     api_key_masked: str | None = None
     database_id: str | None = None
-    vault_path: str | None = None
-    notes_folder: str | None = None
     llm_provider: str | None = None
     llm_model: str | None = None
     llm_providers: dict[str, LLMProviderItem] | None = None
@@ -123,7 +90,6 @@ class IntegrationStatusItem(BaseModel):
 class IntegrationsSettingsResponse(BaseModel):
     discord: IntegrationStatusItem
     notion: IntegrationStatusItem
-    obsidian: IntegrationStatusItem
     groq: IntegrationStatusItem
     llm: IntegrationStatusItem
 
