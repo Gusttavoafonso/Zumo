@@ -80,6 +80,28 @@ service = IntegrationService(
 result = service.send_persisted_meeting("teste", meeting)
 ```
 
+## Notion
+
+Compartilhe a database com a integração do Notion. Em Configurações, o campo
+**Database ID** aceita o ID de uma database com exatamente uma fonte de dados
+(o Zumo resolve a fonte automaticamente) ou o ID direto da fonte
+(`data_source_id`). Se a database tiver várias fontes, informe o ID da fonte
+em que as páginas devem ser criadas.
+
+A fonte de dados precisa ter as propriedades abaixo com estes nomes e tipos:
+
+| Nome | Tipo | Uso |
+| --- | --- | --- |
+| `Name` | `title` | Título da reunião |
+| `meeting_id` | `number` | Identificador usado para evitar páginas duplicadas |
+| `Status` | `select` | Status da página |
+| `Data` | `date` | Enviada quando a reunião tem data |
+
+**Testar conexão** verifica o token, o acesso e a resolução do destino. A
+validação das propriedades ainda não faz parte desse teste. Por isso, o status
+**Connected** confirma o acesso ao destino, mas não garante que o schema permita
+criar uma página.
+
 ## Obsidian
 
 No detalhe da reunião, use **Abrir no Obsidian** para criar a nota no dispositivo
