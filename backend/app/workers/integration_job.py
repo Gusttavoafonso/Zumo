@@ -84,7 +84,7 @@ def run_integration_delivery_job(
     try:
         if reset:
             IntegrationDeliveryRepository(session).reset_for_new_result(
-                meeting_id, providers=AUTOMATIC_INTEGRATION_PROVIDERS
+                meeting_id, providers=providers
             )
         report = service_factory(session).deliver(meeting_id, providers=providers)
         for outcome in report.outcomes:
