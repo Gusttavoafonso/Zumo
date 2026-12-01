@@ -186,7 +186,7 @@ class _FakeNotion:
         self.appended: list[dict] = []
         self._existing = existing_page
         self._written = written_blocks
-        self.data_sources = SimpleNamespace(query=self._query)
+        self.data_sources = SimpleNamespace(query=self._query, retrieve=lambda **_: {})
         self.pages = SimpleNamespace(create=self._create)
         self.blocks = SimpleNamespace(
             children=SimpleNamespace(list=self._list, append=self._append)

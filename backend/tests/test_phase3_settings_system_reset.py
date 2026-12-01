@@ -126,7 +126,7 @@ def test_settings_integrations_test_endpoints(
     )
     assert alice_client.post("/settings/integrations/discord/test").json()["ok"] is True
 
-    # Notion test (data_sources primeiro, com fallback em 404/AttributeError)
+    # Notion: ID da fonte direto ou ID de database com uma única fonte.
     alice_client.put(
         "/settings/integrations/notion",
         json={
@@ -143,27 +143,34 @@ def test_settings_integrations_test_endpoints(
     )
     fake_notion.databases.retrieve.assert_not_called()
 
-    # Fallback para databases.retrieve quando data_sources retorna 404 ou AttributeError
     from notion_client.errors import APIResponseError
 
-    fake_notion.data_sources.retrieve.side_effect = APIResponseError(
-        "object_not_found",
-        404,
-        "Not found",
-        {},
-        "{}",
-    )
+    not_found = APIResponseError("object_not_found", 404, "Not found", {}, "{}")
+    source_id = "22222222-2222-2222-2222-222222222222"
+    fake_notion.data_sources.retrieve.reset_mock()
+    fake_notion.data_sources.retrieve.side_effect = [not_found, {"id": source_id}]
+    fake_notion.databases.retrieve.return_value = {"data_sources": [{"id": source_id}]}
     assert alice_client.post("/settings/integrations/notion/test").json()["ok"] is True
     fake_notion.databases.retrieve.assert_called_once_with(
         database_id="11111111-1111-1111-1111-111111111111"
     )
+    assert fake_notion.data_sources.retrieve.call_count == 2
+    fake_notion.data_sources.retrieve.assert_called_with(data_source_id=source_id)
+
+    fake_notion.data_sources.retrieve.side_effect = not_found
+    for sources, detail in (
+        ([], "não tem fontes de dados"),
+        ([{"id": "um"}, {"id": "dois"}], "múltiplas fontes de dados"),
+    ):
+        fake_notion.databases.retrieve.return_value = {"data_sources": sources}
+        result = alice_client.post("/settings/integrations/notion/test").json()
+        assert result["ok"] is False
+        assert detail in result["detail"]
 
     fake_notion.databases.retrieve.reset_mock()
     fake_notion.data_sources.retrieve.side_effect = AttributeError("no data_sources")
-    assert alice_client.post("/settings/integrations/notion/test").json()["ok"] is True
-    fake_notion.databases.retrieve.assert_called_once_with(
-        database_id="11111111-1111-1111-1111-111111111111"
-    )
+    assert alice_client.post("/settings/integrations/notion/test").json()["ok"] is False
+    fake_notion.databases.retrieve.assert_not_called()
 
     # Groq test
     alice_client.put(

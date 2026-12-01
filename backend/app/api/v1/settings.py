@@ -4,7 +4,6 @@ import logging
 import re
 from typing import Any
 from urllib.parse import urlparse
-from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Response, status
@@ -28,6 +27,10 @@ from app.core.secret_crypto import (
     encrypt_config_secrets,
 )
 from app.integrations.providers.discord import _mask_webhook_url
+from app.integrations.providers.notion import (
+    NotionDestinationError,
+    resolve_notion_data_source_id,
+)
 from app.models.user import User
 from app.models.user_integration import UserIntegration
 from app.schemas.settings import (
@@ -629,23 +632,13 @@ def _test_notion(
             ok=False, detail="Token ou Database ID do Notion não configurado."
         )
     try:
-        normalized_db_id = str(UUID(database_id.strip()))
-    except (ValueError, AttributeError):
-        normalized_db_id = database_id.strip()
-
-    try:
         client = NotionClient(auth=api_key.strip())
-        try:
-            client.data_sources.retrieve(data_source_id=normalized_db_id)
-        except AttributeError:
-            client.databases.retrieve(database_id=normalized_db_id)
-        except APIResponseError as ds_exc:
-            if ds_exc.status != 404:
-                raise
-            client.databases.retrieve(database_id=normalized_db_id)
+        resolve_notion_data_source_id(client, database_id)
         return IntegrationTestResponse(
             ok=True, detail="Conexão com a database do Notion validada com sucesso."
         )
+    except NotionDestinationError as exc:
+        return IntegrationTestResponse(ok=False, detail=str(exc))
     except APIResponseError as exc:
         return IntegrationTestResponse(
             ok=False, detail=f"Erro na API do Notion (status {exc.status})."
