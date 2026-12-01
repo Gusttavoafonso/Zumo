@@ -176,7 +176,7 @@ export const MeetingOptionsModal: React.FC<MeetingOptionsModalProps> = ({
                     Enviar para integrações conectadas
                   </p>
                   <p className="text-[11px] text-muted">
-                    Publica o resumo no Discord, Notion ou Obsidian, se conectados.
+                    Publica o resumo no Discord ou Notion, se conectados.
                   </p>
                 </div>
               </div>

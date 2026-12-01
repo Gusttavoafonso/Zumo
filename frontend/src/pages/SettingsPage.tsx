@@ -12,12 +12,7 @@ import {
   Trash2,
   User as UserIcon,
 } from 'lucide-react'
-import {
-  DiscordIcon,
-  GroqIcon,
-  NotionIcon,
-  ObsidianIcon,
-} from '../components/icons/IntegrationIcons'
+import { DiscordIcon, GroqIcon, NotionIcon } from '../components/icons/IntegrationIcons'
 import {
   deleteIntegration,
   fetchIntegrationsSettings,
@@ -30,7 +25,6 @@ import {
   updateGroqIntegration,
   updateLlmIntegration,
   updateNotionIntegration,
-  updateObsidianIntegration,
 } from '../api/settings'
 import { ApiError } from '../api/client'
 import { Button } from '../components/ui/Button'
@@ -180,10 +174,6 @@ export const SettingsPage: React.FC = () => {
   const [notionApiKey, setNotionApiKey] = useState('')
   const [notionDatabaseId, setNotionDatabaseId] = useState('')
 
-  const [obsidianEnabled, setObsidianEnabled] = useState(false)
-  const [obsidianVaultPath, setObsidianVaultPath] = useState('')
-  const [obsidianNotesFolder, setObsidianNotesFolder] = useState('Reuniões')
-
   const [groqEnabled, setGroqEnabled] = useState(false)
   const [groqApiKey, setGroqApiKey] = useState('')
 
@@ -202,9 +192,6 @@ export const SettingsPage: React.FC = () => {
     setDiscordEnabled(integrationsData.discord.enabled)
     setNotionEnabled(integrationsData.notion.enabled)
     setNotionDatabaseId(integrationsData.notion.database_id ?? '')
-    setObsidianEnabled(integrationsData.obsidian.enabled)
-    setObsidianVaultPath(integrationsData.obsidian.vault_path ?? '')
-    setObsidianNotesFolder(integrationsData.obsidian.notes_folder || 'Reuniões')
     setGroqEnabled(integrationsData.groq.enabled)
     if (integrationsData.llm) {
       const activeSub = normalizeLlmProvider(integrationsData.llm.llm_provider)
@@ -281,17 +268,6 @@ export const SettingsPage: React.FC = () => {
       return 'Configuração do Notion salva.'
     })
 
-  const handleSaveObsidian = () =>
-    runProviderAction('obsidian', async () => {
-      await updateObsidianIntegration({
-        enabled: obsidianEnabled,
-        ...(obsidianVaultPath.trim() ? { vault_path: obsidianVaultPath.trim() } : {}),
-        notes_folder: obsidianNotesFolder.trim() || 'Reuniões',
-      })
-      await refreshIntegrationsAndSystem()
-      return 'Configuração do Obsidian salva.'
-    })
-
   const handleSaveGroq = () =>
     runProviderAction('groq', async () => {
       await updateGroqIntegration({
@@ -335,10 +311,6 @@ export const SettingsPage: React.FC = () => {
       if (provider === 'notion') {
         setNotionApiKey('')
         setNotionDatabaseId('')
-      }
-      if (provider === 'obsidian') {
-        setObsidianVaultPath('')
-        setObsidianNotesFolder('Reuniões')
       }
       if (provider === 'groq') setGroqApiKey('')
       if (provider === 'llm') setLlmApiKey('')
@@ -551,6 +523,16 @@ export const SettingsPage: React.FC = () => {
             </p>
           </div>
 
+          <Card className="border-subtle-border p-4 sm:p-6">
+            <p className="text-sm text-muted">
+              Obsidian é uma integração manual e local. No detalhe da reunião, use{' '}
+              <strong className="font-semibold text-ink">Abrir no Obsidian</strong> para
+              abrir a nota no aplicativo. Se preferir, use{' '}
+              <strong className="font-semibold text-ink">Baixar .md</strong> e importe o
+              arquivo manualmente. Não é preciso configurar um vault no servidor.
+            </p>
+          </Card>
+
           {isIntegrationsError && (
             <Card className="flex flex-wrap items-center justify-between gap-4 border-rose-200 bg-rose-50/40 p-4 sm:p-6">
               <div className="flex items-center gap-2.5 text-sm text-rose-700">
@@ -565,12 +547,12 @@ export const SettingsPage: React.FC = () => {
 
           <div
             className={cn(
-              'grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-2',
+              'grid grid-cols-1 gap-4 sm:gap-6',
               isLoadingIntegrations && 'opacity-70 pointer-events-none'
             )}
           >
             {/* Sumarização com IA (LLM) Card */}
-            <Card className="flex flex-col justify-between border-subtle-border p-4 sm:p-6 lg:col-span-2">
+            <Card className="flex flex-col justify-between border-subtle-border p-4 sm:p-6">
               <div>
                 <div className="flex items-start justify-between gap-3 mb-4">
                   <div className="flex items-center gap-3">
@@ -921,96 +903,6 @@ export const SettingsPage: React.FC = () => {
                     size="sm"
                     variant="ghost"
                     onClick={() => handleDeleteProvider('notion')}
-                    disabled={busyProvider !== null}
-                    leftIcon={<Trash2 className="w-3.5 h-3.5 text-rose-600" />}
-                    className="text-rose-600 hover:bg-rose-50"
-                  >
-                    Desconectar
-                  </Button>
-                )}
-              </div>
-            </Card>
-
-            {/* Obsidian Card */}
-            <Card className="flex flex-col justify-between border-subtle-border p-4 sm:p-6">
-              <div>
-                <div className="flex items-start justify-between gap-3 mb-4">
-                  <div className="flex items-center gap-3">
-                    <div className="w-11 h-11 rounded-xl bg-[#7C3AED] text-white flex items-center justify-center shrink-0">
-                      <ObsidianIcon className="w-6 h-6" />
-                    </div>
-                    <div>
-                      <h3 className="text-lg font-bold font-sans text-ink">Obsidian</h3>
-                      {renderSourceBadge(integrationsData?.obsidian)}
-                    </div>
-                  </div>
-                  <label className="inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-2 text-xs font-semibold text-ink">
-                    <span aria-hidden="true">Ativo</span>
-                    <Switch
-                      label="Ativar Obsidian"
-                      checked={obsidianEnabled}
-                      onCheckedChange={setObsidianEnabled}
-                    />
-                  </label>
-                </div>
-
-                <p className="text-xs text-muted mb-4">
-                  Salva arquivos Markdown no vault local.
-                </p>
-
-                <div className="space-y-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-ink-light mb-1">
-                      Caminho do Vault (visto pelo backend)
-                    </label>
-                    <input
-                      type="text"
-                      value={obsidianVaultPath}
-                      onChange={(e) => setObsidianVaultPath(e.target.value)}
-                      placeholder="/caminho/para/seu/vault"
-                      className="w-full rounded-xl border border-subtle-border px-3 py-2 text-xs text-ink bg-white focus:border-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/20 font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-ink-light mb-1">
-                      Pasta de Notas (relativa ao vault)
-                    </label>
-                    <input
-                      type="text"
-                      value={obsidianNotesFolder}
-                      onChange={(e) => setObsidianNotesFolder(e.target.value)}
-                      placeholder="Reuniões"
-                      className="w-full rounded-xl border border-subtle-border px-3 py-2 text-xs text-ink bg-white focus:border-brand focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/20"
-                    />
-                  </div>
-                </div>
-
-                {renderFeedback(providerFeedback.obsidian)}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 mt-5 pt-4 border-t border-subtle-border">
-                <div className="flex items-center gap-2">
-                  <Button
-                    size="sm"
-                    onClick={handleSaveObsidian}
-                    isLoading={busyProvider === 'obsidian'}
-                  >
-                    Salvar
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => handleTestProvider('obsidian')}
-                    disabled={busyProvider !== null}
-                  >
-                    Testar vault
-                  </Button>
-                </div>
-                {integrationsData?.obsidian.source === 'user' && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => handleDeleteProvider('obsidian')}
                     disabled={busyProvider !== null}
                     leftIcon={<Trash2 className="w-3.5 h-3.5 text-rose-600" />}
                     className="text-rose-600 hover:bg-rose-50"

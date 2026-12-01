@@ -5,7 +5,7 @@ from datetime import date
 from unittest.mock import MagicMock
 
 import pytest
-from app.core.config import Settings, settings
+from app.core.config import settings
 from app.core.exceptions import InvalidCredentialsError, InvalidGoogleTokenError
 from app.core.security import hash_password
 from app.models.meeting import Meeting
@@ -96,9 +96,7 @@ def test_build_meeting_processor_wires_task_extraction_and_saves_freeform_deadli
     assert tasks[1].deadline == date(2026, 11, 30)
 
 
-def test_skip_tasks_saves_empty_tasks_list(
-    db_session: Session, tmp_path
-) -> None:
+def test_skip_tasks_saves_empty_tasks_list(db_session: Session, tmp_path) -> None:
     storage = AudioStorageService(base_storage_path=tmp_path)
     audio_path = tmp_path / "audio.wav"
     audio_path.write_bytes(b"RIFF\x00\x00\x00\x00WAVE")
@@ -161,7 +159,7 @@ def test_skip_tasks_saves_empty_tasks_list(
     assert SummaryRepository(db_session).list_tasks(meeting.id) == []
 
 
-def test_export_notion_false_does_not_block_discord_or_obsidian(
+def test_export_notion_false_does_not_block_discord(
     db_session: Session,
 ) -> None:
     meeting = Meeting(title="Integrações", status=MeetingStatus.PROCESSING)
@@ -193,7 +191,7 @@ def test_export_notion_false_does_not_block_discord_or_obsidian(
         integration_providers=None,
         excluded_providers=captured_kwargs["kwargs"]["excluded_providers"],
     )
-    assert resolved == ["discord", "obsidian"]
+    assert resolved == ["discord"]
 
 
 def test_processing_options_persisted_and_reused_on_retry(
@@ -254,18 +252,6 @@ def test_processing_options_persisted_and_reused_on_retry(
     finally:
         app.dependency_overrides.pop(get_audio_storage_service, None)
         app.dependency_overrides.pop(get_meeting_job_dispatcher, None)
-
-
-def test_obsidian_enabled_empty_string_is_false() -> None:
-    cfg = Settings(
-        JWT_SECRET_KEY="test-only-secret-key-with-at-least-32-characters",
-        OBSIDIAN_ENABLED="",
-        DISCORD_ENABLED="",
-        NOTION_ENABLED="",
-    )
-    assert cfg.obsidian_enabled is False
-    assert cfg.discord_enabled is False
-    assert cfg.notion_enabled is False
 
 
 def test_orphan_meetings_without_user_are_isolated(

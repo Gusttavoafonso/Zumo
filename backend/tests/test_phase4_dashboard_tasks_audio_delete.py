@@ -194,7 +194,7 @@ def test_meetings_stats_and_tasks_isolated_per_user(
     assert [row["id"] for row in meetings] == expected_order
     assert meetings[-1]["source"] == "upload"
     assert meetings[-1]["exports"] == dict.fromkeys(
-        ("obsidian", "notion", "discord"), "pending"
+        ("obsidian", "notion", "discord"), "not_attempted"
     )
 
     tasks_res = alice_client.get("/meetings/tasks")

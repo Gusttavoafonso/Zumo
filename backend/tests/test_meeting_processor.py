@@ -391,4 +391,24 @@ def test_process_meeting_keeps_completed_status_when_integration_dispatcher_fail
         call(meeting, status=MeetingStatus.PROCESSING),
         call(meeting, status=MeetingStatus.COMPLETED),
     ]
-    failing_dispatcher.assert_called_once_with(meeting.id, reset=True)
+    failing_dispatcher.assert_called_once_with(
+        meeting.id, providers=["discord", "notion"], reset=True
+    )
+
+
+@pytest.mark.parametrize(
+    ("requested", "expected"),
+    [
+        (None, ["discord", "notion"]),
+        ([" Obsidian ", "NOTION", "discord"], ["notion", "discord"]),
+        (["obsidian"], []),
+        ([], []),
+    ],
+)
+def test_automatic_integration_provider_selection(requested, expected):
+    assert (
+        MeetingProcessor._resolve_integration_providers(
+            integration_providers=requested, excluded_providers=None
+        )
+        == expected
+    )

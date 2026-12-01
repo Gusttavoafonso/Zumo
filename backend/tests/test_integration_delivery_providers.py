@@ -186,7 +186,7 @@ class _FakeNotion:
         self.appended: list[dict] = []
         self._existing = existing_page
         self._written = written_blocks
-        self.data_sources = SimpleNamespace(query=self._query)
+        self.data_sources = SimpleNamespace(query=self._query, retrieve=lambda **_: {})
         self.pages = SimpleNamespace(create=self._create)
         self.blocks = SimpleNamespace(
             children=SimpleNamespace(list=self._list, append=self._append)
@@ -318,3 +318,97 @@ def test_deliver_integrations_task_retries_only_failed_providers_without_reset()
     _, kwargs = mock_retry.call_args
     assert kwargs["kwargs"] == {"providers": ["notion"], "reset": False}
     assert kwargs["countdown"] > 0
+
+
+@pytest.mark.parametrize("providers", [None, ["discord", "notion", "obsidian"]])
+def test_automatic_job_preserves_historical_obsidian_delivery(db_session, providers):
+    from unittest.mock import MagicMock
+
+    from app.integrations.delivery import DeliveryReport
+    from app.models.integration_delivery import IntegrationDelivery
+    from app.workers.integration_job import run_integration_delivery_job
+
+    meeting = _completed_meeting(db_session)
+    meeting_id = meeting.id
+    repository = IntegrationDeliveryRepository(db_session)
+    db_session.add_all(
+        IntegrationDelivery(meeting_id=meeting_id, provider=provider, status="success")
+        for provider in ("discord", "notion", "obsidian")
+    )
+    db_session.commit()
+
+    service = MagicMock()
+    service.deliver.return_value = DeliveryReport(meeting_id=meeting_id, outcomes=())
+    run_integration_delivery_job(
+        meeting_id,
+        providers=providers,
+        reset=True,
+        session_factory=lambda: db_session,
+        service_factory=lambda _: service,
+    )
+
+    service.deliver.assert_called_once_with(meeting_id, providers=["discord", "notion"])
+    assert repository.get(meeting_id, "obsidian").status == "success"
+    assert repository.get(meeting_id, "discord").status == "pending"
+    assert repository.get(meeting_id, "notion").status == "pending"
+
+
+@pytest.mark.parametrize(
+    ("discord_status", "discord_error"),
+    [("success", None), ("failed", "Falha anterior")],
+)
+def test_automatic_job_resets_only_selected_providers(
+    db_session: Session, discord_status: str, discord_error: str | None
+) -> None:
+    from unittest.mock import MagicMock
+
+    from app.integrations.delivery import DeliveryReport
+    from app.models.integration_delivery import IntegrationDelivery
+    from app.workers.integration_job import run_integration_delivery_job
+
+    meeting_id = _completed_meeting(db_session).id
+    db_session.add_all(
+        [
+            IntegrationDelivery(
+                meeting_id=meeting_id,
+                provider="discord",
+                status=discord_status,
+                attempts=3,
+                error_message=discord_error,
+            ),
+            IntegrationDelivery(
+                meeting_id=meeting_id,
+                provider="notion",
+                status="failed",
+                attempts=2,
+                error_message="Falha no Notion",
+            ),
+        ]
+    )
+    db_session.commit()
+
+    service = MagicMock()
+    service.deliver.return_value = DeliveryReport(meeting_id=meeting_id, outcomes=())
+    run_integration_delivery_job(
+        meeting_id,
+        providers=["notion"],
+        reset=True,
+        session_factory=lambda: db_session,
+        service_factory=lambda _: service,
+    )
+
+    service.deliver.assert_called_once_with(meeting_id, providers=["notion"])
+    repository = IntegrationDeliveryRepository(db_session)
+    discord = repository.get(meeting_id, "discord")
+    notion = repository.get(meeting_id, "notion")
+    assert discord is not None and notion is not None
+    assert (discord.status, discord.attempts, discord.error_message) == (
+        discord_status,
+        3,
+        discord_error,
+    )
+    assert (notion.status, notion.attempts, notion.error_message) == (
+        "pending",
+        0,
+        None,
+    )

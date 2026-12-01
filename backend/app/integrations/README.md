@@ -80,17 +80,30 @@ service = IntegrationService(
 result = service.send_persisted_meeting("teste", meeting)
 ```
 
+## Notion
+
+Compartilhe a database com a integração do Notion. Em Configurações, o campo
+**Database ID** aceita o ID de uma database com exatamente uma fonte de dados
+(o Zumo resolve a fonte automaticamente) ou o ID direto da fonte
+(`data_source_id`). Se a database tiver várias fontes, informe o ID da fonte
+em que as páginas devem ser criadas.
+
+A fonte de dados precisa ter as propriedades abaixo com estes nomes e tipos:
+
+| Nome | Tipo | Uso |
+| --- | --- | --- |
+| `Name` | `title` | Título da reunião |
+| `meeting_id` | `number` | Identificador usado para evitar páginas duplicadas |
+| `Status` | `select` | Status da página |
+| `Data` | `date` | Enviada quando a reunião tem data |
+
+**Testar conexão** verifica o token, o acesso e a resolução do destino. A
+validação das propriedades ainda não faz parte desse teste. Por isso, o status
+**Connected** confirma o acesso ao destino, mas não garante que o schema permita
+criar uma página.
+
 ## Obsidian
 
-O `ObsidianProvider` grava o Markdown produzido por `ObsidianFormatter` em
-`OBSIDIAN_VAULT_PATH`/`OBSIDIAN_NOTES_FOLDER`. Configure `OBSIDIAN_ENABLED=true`
-para incluir o provider na entrega automática e no reenvio manual. No Docker,
-monte o vault em `/vault` nos serviços `backend` e `worker` usando
-`docker-compose.obsidian.yml` junto com o Compose principal; defina
-`OBSIDIAN_VAULT_HOST_PATH` para uma pasta existente no host.
-
-O nome segue `AAAA-MM-DD - Título (meeting_id).md`; títulos são sanitizados e
-limitados para manter o arquivo dentro da pasta de notas. Sem data, o prefixo é
-`sem-data`. O reenvio atualiza a nota da mesma reunião por escrita atômica.
-Vaults individuais, sincronização bidirecional e acesso por API não são
-suportados: o vault precisa estar acessível ao backend e ao worker.
+No detalhe da reunião, use **Abrir no Obsidian** para criar a nota no dispositivo
+ou **Baixar .md** para importar o arquivo manualmente. O histórico de entregas
+existente continua disponível para consulta.

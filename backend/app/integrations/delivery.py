@@ -122,8 +122,6 @@ def enabled_providers_from_settings(settings: Any | None = None) -> list[str]:
         providers.append("discord")
     if getattr(settings, "notion_enabled", False):
         providers.append("notion")
-    if getattr(settings, "obsidian_enabled", False):
-        providers.append("obsidian")
     return providers
 
 
@@ -145,7 +143,7 @@ def enabled_providers_for_user(
         db.scalars(
             select(UserIntegration).where(
                 UserIntegration.user_id == user_id,
-                UserIntegration.provider.in_(("discord", "notion", "obsidian")),
+                UserIntegration.provider.in_(("discord", "notion")),
             )
         ).all()
     )
@@ -160,7 +158,7 @@ def enabled_providers_for_user(
         else:
             enabled_set.discard(name)
 
-    return [p for p in ("discord", "notion", "obsidian") if p in enabled_set]
+    return [p for p in ("discord", "notion") if p in enabled_set]
 
 
 def compute_retry_delay(attempt: int, retry_after: float | None = None) -> float:

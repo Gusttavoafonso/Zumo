@@ -71,7 +71,7 @@ export const LandingPage: React.FC = () => {
     },
     {
       q: 'Quais integrações estão disponíveis?',
-      a: 'Sincronize notas, tarefas e transcrições com Obsidian, Discord ou Notion, ou exporte em Markdown.',
+      a: 'Envie resumos ao Discord ou Notion, abra notas no Obsidian ou baixe em Markdown.',
     },
   ]
 
@@ -180,7 +180,8 @@ export const LandingPage: React.FC = () => {
                 {
                   icon: Share2,
                   title: 'Integrações externas',
-                  description: 'Envie resumos e tarefas ao Obsidian, Discord e Notion.',
+                  description:
+                    'Envie resumos ao Discord e Notion ou abra notas no Obsidian.',
                 },
                 {
                   icon: Mic,

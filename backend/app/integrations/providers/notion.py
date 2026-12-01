@@ -40,12 +40,46 @@ def _plain_text(value: str | None) -> str:
     return (value or "").strip()
 
 
-def _normalize_database_id(value: str) -> str:
+def _normalize_notion_id(value: str) -> str:
     """Normaliza IDs válidos do Notion para o formato UUID."""
     try:
         return str(UUID(value.strip()))
     except (ValueError, AttributeError):
         return value.strip()
+
+
+class NotionDestinationError(ValueError):
+    """O destino configurado não identifica uma fonte publicável."""
+
+
+def resolve_notion_data_source_id(client: Any, configured_id: str) -> str:
+    source_id = _normalize_notion_id(configured_id)
+    try:
+        client.data_sources.retrieve(data_source_id=source_id)
+        return source_id
+    except APIResponseError as exc:
+        if exc.status != 404:
+            raise
+
+    database = client.databases.retrieve(database_id=source_id)
+    sources = database.get("data_sources")
+    if not isinstance(sources, list) or not sources:
+        raise NotionDestinationError(
+            "A database do Notion não tem fontes de dados disponíveis."
+        )
+    if len(sources) > 1:
+        raise NotionDestinationError(
+            "A database do Notion tem múltiplas fontes de dados. "
+            "Informe o ID da fonte desejada."
+        )
+
+    source = sources[0]
+    candidate = source.get("id") if isinstance(source, dict) else None
+    if not isinstance(candidate, str) or not candidate.strip():
+        raise NotionDestinationError("A fonte de dados do Notion não tem um ID válido.")
+    source_id = _normalize_notion_id(candidate)
+    client.data_sources.retrieve(data_source_id=source_id)
+    return source_id
 
 
 @register_provider("notion")
@@ -82,7 +116,7 @@ class NotionProvider(IntegrationProvider):
         )
 
         self.token = _plain_text(raw_token)
-        self.database_id = _normalize_database_id(_plain_text(raw_database_id))
+        self.database_id = _normalize_notion_id(_plain_text(raw_database_id))
         self.timeout = timeout
         self.max_retries = max(0, max_retries)
         self._client = client
@@ -98,8 +132,12 @@ class NotionProvider(IntegrationProvider):
         try:
             client = self._get_client()
 
+            data_source_id = self._with_retry(
+                lambda: resolve_notion_data_source_id(client, self.database_id),
+                payload.meeting_id,
+            )
             page, already_exists, blocks_completed = self._with_retry(
-                lambda: self._publish(client, payload),
+                lambda: self._publish(client, data_source_id, payload),
                 payload.meeting_id,
             )
 
@@ -140,6 +178,7 @@ class NotionProvider(IntegrationProvider):
     def _publish(
         self,
         client: Any,
+        data_source_id: str,
         payload: MeetingIntegrationPayload,
     ) -> tuple[dict[str, Any], bool, bool]:
         """Cria a página ou completa uma publicação anterior incompleta.
@@ -150,22 +189,23 @@ class NotionProvider(IntegrationProvider):
         """
         blocks = self._formatter.blocks(payload)
 
-        existing = self._find_existing_page(client, payload.meeting_id)
+        existing = self._find_existing_page(client, data_source_id, payload.meeting_id)
 
         if existing is not None:
             completed = self._complete_blocks(client, existing["id"], blocks)
             return existing, True, completed
 
-        return self._create_page(client, payload, blocks), False, False
+        return self._create_page(client, data_source_id, payload, blocks), False, False
 
     def _find_existing_page(
         self,
         client: Any,
+        data_source_id: str,
         meeting_id: int,
     ) -> dict[str, Any] | None:
         """Busca uma reunião existente pela propriedade meeting_id."""
         response = client.data_sources.query(
-            data_source_id=self.database_id,
+            data_source_id=data_source_id,
             filter={
                 "property": "meeting_id",
                 "number": {"equals": meeting_id},
@@ -179,6 +219,7 @@ class NotionProvider(IntegrationProvider):
     def _create_page(
         self,
         client: Any,
+        data_source_id: str,
         payload: MeetingIntegrationPayload,
         blocks: list[dict[str, Any]],
     ) -> dict[str, Any]:
@@ -186,7 +227,7 @@ class NotionProvider(IntegrationProvider):
         response = client.pages.create(
             parent={
                 "type": "data_source_id",
-                "data_source_id": self.database_id,
+                "data_source_id": data_source_id,
             },
             properties=self._formatter.properties(payload),
             children=blocks[:NOTION_BLOCK_LIMIT],
@@ -325,6 +366,9 @@ class NotionProvider(IntegrationProvider):
 
     def _safe_error(self, exc: Exception) -> str:
         """Retorna mensagens seguras sem expor credenciais."""
+        if isinstance(exc, NotionDestinationError):
+            return str(exc)
+
         if isinstance(exc, APIResponseError):
             status = getattr(exc, "status", None)
 

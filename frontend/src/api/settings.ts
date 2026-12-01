@@ -1,6 +1,6 @@
 import { request } from './client'
 
-export type ProviderName = 'discord' | 'notion' | 'obsidian' | 'groq' | 'llm'
+export type ProviderName = 'discord' | 'notion' | 'groq' | 'llm'
 export type LLMProviderName = 'gemini' | 'openai' | 'groq' | 'anthropic'
 
 export interface LLMProviderConfigItem {
@@ -18,8 +18,6 @@ export interface IntegrationStatusItem {
   webhook_preview: string | null
   api_key_masked: string | null
   database_id: string | null
-  vault_path: string | null
-  notes_folder: string | null
   llm_provider?: string | null
   llm_model?: string | null
   llm_providers?: Record<string, LLMProviderConfigItem> | null
@@ -28,7 +26,6 @@ export interface IntegrationStatusItem {
 export interface IntegrationsSettingsResponse {
   discord: IntegrationStatusItem
   notion: IntegrationStatusItem
-  obsidian: IntegrationStatusItem
   groq: IntegrationStatusItem
   llm: IntegrationStatusItem
 }
@@ -58,17 +55,6 @@ export async function updateNotionIntegration(payload: {
   database_id?: string
 }): Promise<IntegrationStatusItem> {
   return request<IntegrationStatusItem>('/settings/integrations/notion', {
-    method: 'PUT',
-    body: JSON.stringify(payload),
-  })
-}
-
-export async function updateObsidianIntegration(payload: {
-  enabled: boolean
-  vault_path?: string
-  notes_folder?: string
-}): Promise<IntegrationStatusItem> {
-  return request<IntegrationStatusItem>('/settings/integrations/obsidian', {
     method: 'PUT',
     body: JSON.stringify(payload),
   })
@@ -117,7 +103,10 @@ export async function testIntegration(
     provider === 'llm' && llmProvider
       ? `?llm_provider=${encodeURIComponent(llmProvider)}`
       : ''
-  return request<IntegrationTestResponse>(`/settings/integrations/${provider}/test${query}`, {
-    method: 'POST',
-  })
+  return request<IntegrationTestResponse>(
+    `/settings/integrations/${provider}/test${query}`,
+    {
+      method: 'POST',
+    }
+  )
 }

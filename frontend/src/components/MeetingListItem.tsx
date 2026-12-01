@@ -15,6 +15,7 @@ const deliveryLabel: Record<MeetingExportStatus, string> = {
   synced: 'Sincronizado',
   pending: 'Pendente',
   failed: 'Falha no envio',
+  not_attempted: 'Sem tentativa de envio',
 }
 
 const previewByStatus: Record<MeetingStatus, string> = {
@@ -65,7 +66,7 @@ export function MeetingListItem({ meeting }: { meeting: Meeting }) {
           </h3>
           <div className="flex shrink-0 gap-1">
             {providers.map(({ id, label, Icon }) => {
-              const description = `${label}: ${deliveryLabel[meeting.exports?.[id] ?? 'pending']}`
+              const description = `${label}: ${deliveryLabel[meeting.exports?.[id] ?? 'not_attempted']}`
               return (
                 <span
                   key={id}

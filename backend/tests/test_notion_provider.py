@@ -1,5 +1,5 @@
 from datetime import date, datetime, timezone
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import httpx
 import pytest
@@ -74,8 +74,14 @@ def test_existing_meeting_is_not_created_twice():
     client.pages.create.assert_not_called()
 
 
-def test_creates_page_with_meeting_content():
+@pytest.mark.parametrize("use_database_id", [False, True])
+def test_creates_page_with_meeting_content(use_database_id):
     client = MagicMock()
+    configured_id = "database-de-teste"
+    source_id = "fonte-de-teste" if use_database_id else configured_id
+    if use_database_id:
+        client.data_sources.retrieve.side_effect = [api_error(404), {"id": source_id}]
+        client.databases.retrieve.return_value = {"data_sources": [{"id": source_id}]}
     client.data_sources.query.return_value = {"results": []}
     client.pages.create.return_value = {
         "id": "page-456",
@@ -89,16 +95,50 @@ def test_creates_page_with_meeting_content():
     assert result.metadata["page_id"] == "page-456"
     client.pages.create.assert_called_once()
 
-    call = client.pages.create.call_args.kwargs
-    assert call["properties"]["meeting_id"]["number"] == 123
-    assert call["properties"]["Status"]["select"]["name"] == "Pendente"
+    if use_database_id:
+        client.databases.retrieve.assert_called_once_with(database_id=configured_id)
+        assert client.data_sources.retrieve.call_args_list == [
+            call(data_source_id=configured_id),
+            call(data_source_id=source_id),
+        ]
+    else:
+        client.databases.retrieve.assert_not_called()
+        client.data_sources.retrieve.assert_called_once_with(data_source_id=source_id)
+    assert client.data_sources.query.call_args.kwargs["data_source_id"] == source_id
+    assert client.pages.create.call_args.kwargs["parent"] == {
+        "type": "data_source_id",
+        "data_source_id": source_id,
+    }
+    kwargs = client.pages.create.call_args.kwargs
+    assert kwargs["properties"]["meeting_id"]["number"] == 123
+    assert kwargs["properties"]["Status"]["select"]["name"] == "Pendente"
 
-    blocks = call["children"]
+    blocks = kwargs["children"]
     serialized_blocks = str(blocks)
     assert "Resumo da reunião." in serialized_blocks
     assert "Ponto importante" in serialized_blocks
     assert "Decisão aprovada" in serialized_blocks
     assert "Criar documentação" in serialized_blocks
+
+
+@pytest.mark.parametrize(
+    ("sources", "detail"),
+    [
+        ([], "não tem fontes de dados"),
+        ([{"id": "um"}, {"id": "dois"}], "múltiplas fontes de dados"),
+    ],
+)
+def test_send_rejects_database_without_a_unique_data_source(sources, detail):
+    client = MagicMock()
+    client.data_sources.retrieve.side_effect = api_error(404)
+    client.databases.retrieve.return_value = {"data_sources": sources}
+
+    result = make_provider(client).send(sample_payload())
+
+    assert result.success is False
+    assert detail in result.error
+    client.data_sources.query.assert_not_called()
+    client.pages.create.assert_not_called()
 
 
 def test_api_error_returns_safe_failure():

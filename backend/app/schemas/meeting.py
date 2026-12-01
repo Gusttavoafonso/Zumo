@@ -8,13 +8,13 @@ from app.schemas.audio import AudioUploadResponse
 from app.schemas.transcription import TranscriptResponse
 
 MeetingSource = Literal["recording", "upload"]
-MeetingExportStatus = Literal["synced", "pending", "failed"]
+MeetingExportStatus = Literal["synced", "pending", "failed", "not_attempted"]
 
 
 class MeetingExports(BaseModel):
-    obsidian: MeetingExportStatus = "pending"
-    notion: MeetingExportStatus = "pending"
-    discord: MeetingExportStatus = "pending"
+    obsidian: MeetingExportStatus = "not_attempted"
+    notion: MeetingExportStatus = "not_attempted"
+    discord: MeetingExportStatus = "not_attempted"
 
 
 class MeetingBase(BaseModel):
