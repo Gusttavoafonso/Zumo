@@ -318,3 +318,36 @@ def test_deliver_integrations_task_retries_only_failed_providers_without_reset()
     _, kwargs = mock_retry.call_args
     assert kwargs["kwargs"] == {"providers": ["notion"], "reset": False}
     assert kwargs["countdown"] > 0
+
+
+@pytest.mark.parametrize("providers", [None, ["discord", "notion", "obsidian"]])
+def test_automatic_job_preserves_historical_obsidian_delivery(db_session, providers):
+    from unittest.mock import MagicMock
+
+    from app.integrations.delivery import DeliveryReport
+    from app.models.integration_delivery import IntegrationDelivery
+    from app.workers.integration_job import run_integration_delivery_job
+
+    meeting = _completed_meeting(db_session)
+    meeting_id = meeting.id
+    repository = IntegrationDeliveryRepository(db_session)
+    db_session.add_all(
+        IntegrationDelivery(meeting_id=meeting_id, provider=provider, status="success")
+        for provider in ("discord", "notion", "obsidian")
+    )
+    db_session.commit()
+
+    service = MagicMock()
+    service.deliver.return_value = DeliveryReport(meeting_id=meeting_id, outcomes=())
+    run_integration_delivery_job(
+        meeting_id,
+        providers=providers,
+        reset=True,
+        session_factory=lambda: db_session,
+        service_factory=lambda _: service,
+    )
+
+    service.deliver.assert_called_once_with(meeting_id, providers=["discord", "notion"])
+    assert repository.get(meeting_id, "obsidian").status == "success"
+    assert repository.get(meeting_id, "discord").status == "pending"
+    assert repository.get(meeting_id, "notion").status == "pending"

@@ -35,6 +35,19 @@ from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
+AUTOMATIC_INTEGRATION_PROVIDERS = ("discord", "notion")
+
+
+def automatic_integration_providers(providers: Sequence[str] | None) -> list[str]:
+    if providers is None:
+        return list(AUTOMATIC_INTEGRATION_PROVIDERS)
+    return [
+        name
+        for provider in providers
+        if provider
+        and (name := provider.strip().lower()) in AUTOMATIC_INTEGRATION_PROVIDERS
+    ]
+
 
 def build_delivery_service(session: Session) -> IntegrationDeliveryService:
     """Monta o serviço de entrega com dependências reais ligadas à sessão."""
@@ -63,10 +76,16 @@ def run_integration_delivery_job(
     entregas voltam a ``pending`` para o resultado atual ser enviado. O reenvio
     manual usa ``reset=False`` e só repete o que ainda não deu sucesso.
     """
+    if reset:
+        providers = automatic_integration_providers(providers)
+        if not providers:
+            return None
     session = session_factory()
     try:
         if reset:
-            IntegrationDeliveryRepository(session).reset_for_new_result(meeting_id)
+            IntegrationDeliveryRepository(session).reset_for_new_result(
+                meeting_id, providers=AUTOMATIC_INTEGRATION_PROVIDERS
+            )
         report = service_factory(session).deliver(meeting_id, providers=providers)
         for outcome in report.outcomes:
             logger.info(

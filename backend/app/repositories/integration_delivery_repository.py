@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -148,7 +149,9 @@ class IntegrationDeliveryRepository:
         )
         return self._execute(stmt)
 
-    def reset_for_new_result(self, meeting_id: int) -> int:
+    def reset_for_new_result(
+        self, meeting_id: int, *, providers: Sequence[str] | None = None
+    ) -> int:
         """Prepara a reunião para entregar um NOVO resultado (reprocessamento).
 
         Volta as linhas para ``pending`` e zera as tentativas, preservando o
@@ -168,6 +171,8 @@ class IntegrationDeliveryRepository:
                 updated_at=datetime.now(timezone.utc),
             )
         )
+        if providers is not None:
+            stmt = stmt.where(IntegrationDelivery.provider.in_(providers))
         return self._run(stmt)
 
     def _execute(self, stmt) -> bool:

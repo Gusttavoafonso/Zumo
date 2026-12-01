@@ -15,7 +15,10 @@ from app.services.audio_storage import AudioStorageService
 from app.services.chunking import ChunkingService
 from app.services.meeting_service import MeetingService
 from app.services.transcription import BaseSpeechToTextService
-from app.workers.integration_job import enqueue_integration_delivery
+from app.workers.integration_job import (
+    automatic_integration_providers,
+    enqueue_integration_delivery,
+)
 from app.workers.job_runner import JobRunner
 
 logger = logging.getLogger(__name__)
@@ -248,19 +251,11 @@ class MeetingProcessor:
                     integration_providers=integration_providers,
                     excluded_providers=excluded_providers,
                 )
-                if providers_to_dispatch is None or providers_to_dispatch:
+                if providers_to_dispatch:
                     try:
-                        if providers_to_dispatch is not None:
-                            try:
-                                self._integration_dispatcher(
-                                    meeting_id,
-                                    providers=providers_to_dispatch,
-                                    reset=True,
-                                )
-                            except TypeError:
-                                self._integration_dispatcher(meeting_id, reset=True)
-                        else:
-                            self._integration_dispatcher(meeting_id, reset=True)
+                        self._integration_dispatcher(
+                            meeting_id, providers=providers_to_dispatch, reset=True
+                        )
                     except Exception:
                         logger.exception(
                             "Falha ao agendar integrações para a reunião %s; "
@@ -314,20 +309,15 @@ class MeetingProcessor:
         *,
         integration_providers: Sequence[str] | None,
         excluded_providers: Sequence[str] | None,
-    ) -> list[str] | None:
+    ) -> list[str]:
         excluded = {
             p.strip().lower() for p in (excluded_providers or ()) if p and p.strip()
         }
-        if integration_providers is not None:
-            return [
-                p.strip().lower()
-                for p in integration_providers
-                if p and p.strip() and p.strip().lower() not in excluded
-            ]
-        if excluded:
-            known_providers = ("discord", "notion", "obsidian")
-            return [p for p in known_providers if p not in excluded]
-        return None
+        return [
+            provider
+            for provider in automatic_integration_providers(integration_providers)
+            if provider not in excluded
+        ]
 
     def _get_meeting(self, meeting_id: int) -> Meeting:
         meeting = self._meeting_repository.get_by_id(meeting_id)
