@@ -523,6 +523,16 @@ export const SettingsPage: React.FC = () => {
             </p>
           </div>
 
+          <Card className="border-subtle-border p-4 sm:p-6">
+            <p className="text-sm text-muted">
+              Obsidian é uma integração manual e local. No detalhe da reunião, use{' '}
+              <strong className="font-semibold text-ink">Abrir no Obsidian</strong> para
+              abrir a nota no aplicativo. Se preferir, use{' '}
+              <strong className="font-semibold text-ink">Baixar .md</strong> e importe o
+              arquivo manualmente. Não é preciso configurar um vault no servidor.
+            </p>
+          </Card>
+
           {isIntegrationsError && (
             <Card className="flex flex-wrap items-center justify-between gap-4 border-rose-200 bg-rose-50/40 p-4 sm:p-6">
               <div className="flex items-center gap-2.5 text-sm text-rose-700">
@@ -537,12 +547,12 @@ export const SettingsPage: React.FC = () => {
 
           <div
             className={cn(
-              'grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-2',
+              'grid grid-cols-1 gap-4 sm:gap-6',
               isLoadingIntegrations && 'opacity-70 pointer-events-none'
             )}
           >
             {/* Sumarização com IA (LLM) Card */}
-            <Card className="flex flex-col justify-between border-subtle-border p-4 sm:p-6 lg:col-span-2">
+            <Card className="flex flex-col justify-between border-subtle-border p-4 sm:p-6">
               <div>
                 <div className="flex items-start justify-between gap-3 mb-4">
                   <div className="flex items-center gap-3">
