@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -13,7 +13,6 @@ from app.repositories.meeting_repository import MeetingRepository
 from app.repositories.transcript_repository import TranscriptRepository
 from app.services.audio_storage import AudioStorageService
 from app.services.chunking import ChunkingService
-from app.services.diarization import DiarizationService
 from app.services.meeting_service import MeetingService
 from app.services.transcription import BaseSpeechToTextService
 from app.workers.integration_job import enqueue_integration_delivery
@@ -26,7 +25,7 @@ class MeetingProcessor:
     """Orquestrador do processamento de reuniões integrado à política de retry.
 
     Executa o pipeline completo:
-    Audio -> STT -> Diarização -> Chunking -> Sumarização / Tasks -> Persistência.
+    Audio -> STT -> Chunking -> Sumarização / Tasks -> Persistência -> Integrações.
 
     Cada operação do pipeline é orquestrada através do JobRunner / RetryPolicy,
     garantindo que:
@@ -41,7 +40,6 @@ class MeetingProcessor:
         transcript_repository: TranscriptRepository,
         audio_storage_service: AudioStorageService,
         speech_to_text_service: BaseSpeechToTextService,
-        diarization_service: DiarizationService,
         chunking_service: ChunkingService,
         summarization_service: Any | None = None,
         task_extraction_service: Any | None = None,
@@ -53,7 +51,6 @@ class MeetingProcessor:
         self._transcript_repository = transcript_repository
         self._audio_storage_service = audio_storage_service
         self._speech_to_text_service = speech_to_text_service
-        self._diarization_service = diarization_service
         self._chunking_service = chunking_service
         self._summarization_service = summarization_service
         self._task_extraction_service = task_extraction_service
@@ -72,6 +69,11 @@ class MeetingProcessor:
         meeting_id: int,
         *,
         allow_already_processing: bool = False,
+        language: str | None = None,
+        skip_tasks: bool = False,
+        skip_integrations: bool = False,
+        integration_providers: Sequence[str] | None = None,
+        excluded_providers: Sequence[str] | None = None,
     ) -> None:
         """Executa o processamento da reunião sob controle de retry e ciclo de vida."""
         meeting = self._get_meeting(meeting_id)
@@ -108,9 +110,18 @@ class MeetingProcessor:
             )
 
             # 1. Operação Speech-to-Text via JobRunner
+            def _run_stt() -> Any:
+                if language:
+                    try:
+                        return self._speech_to_text_service.transcribe(
+                            audio_path, language=language
+                        )
+                    except TypeError:
+                        return self._speech_to_text_service.transcribe(audio_path)
+                return self._speech_to_text_service.transcribe(audio_path)
+
             stt = self._job_runner.execute_operation(
-                self._speech_to_text_service.transcribe,
-                audio_path,
+                _run_stt,
                 meeting=meeting,
                 stage="speech_to_text",
             )
@@ -133,27 +144,7 @@ class MeetingProcessor:
                     segments=stt.segments,
                 )
 
-            # 2. Operação Diarização via JobRunner
-            diarization_segments = self._job_runner.execute_operation(
-                self._diarization_service.diarize,
-                audio_path,
-                meeting=meeting,
-                stage="diarization",
-            )
-
-            if use_atomic_unit_of_work:
-                self._transcript_repository.apply_diarization(
-                    transcript,
-                    diarization_segments,
-                    commit=False,
-                )
-            else:
-                self._transcript_repository.apply_diarization(
-                    transcript,
-                    diarization_segments,
-                )
-
-            # 3. Chunking via JobRunner
+            # 2. Chunking via JobRunner
             chunks = self._job_runner.execute_operation(
                 self._chunking_service.split,
                 transcript,
@@ -163,7 +154,7 @@ class MeetingProcessor:
 
             transcript_text = getattr(transcript, "content", None) or str(transcript)
 
-            # 4. Operações de LLM (Sumarização e Extração de Tarefas)
+            # 3. Operações de LLM (Sumarização e Extração de Tarefas)
             summary_result = None
             if self._summarization_service is not None:
 
@@ -180,7 +171,7 @@ class MeetingProcessor:
                 )
 
             extracted_tasks = []
-            if self._task_extraction_service is not None:
+            if not skip_tasks and self._task_extraction_service is not None:
 
                 def _run_task_extraction() -> Any:
                     if hasattr(self._task_extraction_service, "extract_tasks"):
@@ -196,6 +187,11 @@ class MeetingProcessor:
                 )
 
             if self._summary_repository is not None and summary_result is not None:
+                tasks_to_save = (
+                    []
+                    if skip_tasks
+                    else (extracted_tasks or getattr(summary_result, "tasks", []))
+                )
                 save_kwargs: dict[str, Any] = {
                     "meeting_id": meeting_id,
                     "objective": getattr(summary_result, "objective", None),
@@ -206,7 +202,7 @@ class MeetingProcessor:
                         getattr(summary_result, "key_points", []),
                     ),
                     "decisions": getattr(summary_result, "decisions", []),
-                    "tasks": extracted_tasks or getattr(summary_result, "tasks", []),
+                    "tasks": tasks_to_save,
                 }
                 if use_atomic_unit_of_work:
                     save_kwargs["commit"] = False
@@ -219,7 +215,11 @@ class MeetingProcessor:
                     task_items = [
                         t
                         if isinstance(t, TaskItem)
-                        else TaskItem(description=getattr(t, "description", str(t)))
+                        else TaskItem(
+                            description=getattr(t, "description", None)
+                            or getattr(t, "task", None)
+                            or str(t)
+                        )
                         for t in save_kwargs["tasks"]
                     ]
                     result = SummaryResult(
@@ -243,14 +243,30 @@ class MeetingProcessor:
             # Dispara as integrações em background informando que é um novo resultado.
             # Falhas no agendamento/disparo externo não devem abortar o pipeline já
             # concluído.
-            try:
-                self._integration_dispatcher(meeting_id, reset=True)
-            except Exception:
-                logger.exception(
-                    "Falha ao agendar integrações para a reunião %s; "
-                    "o status da reunião permanece COMPLETED.",
-                    meeting_id,
+            if not skip_integrations:
+                providers_to_dispatch = self._resolve_integration_providers(
+                    integration_providers=integration_providers,
+                    excluded_providers=excluded_providers,
                 )
+                if providers_to_dispatch is None or providers_to_dispatch:
+                    try:
+                        if providers_to_dispatch is not None:
+                            try:
+                                self._integration_dispatcher(
+                                    meeting_id,
+                                    providers=providers_to_dispatch,
+                                    reset=True,
+                                )
+                            except TypeError:
+                                self._integration_dispatcher(meeting_id, reset=True)
+                        else:
+                            self._integration_dispatcher(meeting_id, reset=True)
+                    except Exception:
+                        logger.exception(
+                            "Falha ao agendar integrações para a reunião %s; "
+                            "o status da reunião permanece COMPLETED.",
+                            meeting_id,
+                        )
 
         except Exception as exc:
             logger.exception("Falha no pipeline da reunião %s", meeting_id)
@@ -292,6 +308,26 @@ class MeetingProcessor:
                     meeting.tasks.clear()
             if hasattr(db, "expire_all"):
                 db.expire_all()
+
+    @staticmethod
+    def _resolve_integration_providers(
+        *,
+        integration_providers: Sequence[str] | None,
+        excluded_providers: Sequence[str] | None,
+    ) -> list[str] | None:
+        excluded = {
+            p.strip().lower() for p in (excluded_providers or ()) if p and p.strip()
+        }
+        if integration_providers is not None:
+            return [
+                p.strip().lower()
+                for p in integration_providers
+                if p and p.strip() and p.strip().lower() not in excluded
+            ]
+        if excluded:
+            known_providers = ("discord", "notion", "obsidian")
+            return [p for p in known_providers if p not in excluded]
+        return None
 
     def _get_meeting(self, meeting_id: int) -> Meeting:
         meeting = self._meeting_repository.get_by_id(meeting_id)

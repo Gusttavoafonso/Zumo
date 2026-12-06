@@ -1,24 +1,34 @@
+import re
 from collections.abc import Callable
+from pathlib import PureWindowsPath
 
 from fastapi import (
     APIRouter,
     BackgroundTasks,
+    Body,
     Depends,
     File,
     HTTPException,
+    Request,
+    Response,
     UploadFile,
     status,
 )
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.api.deps import get_current_user
 from app.core.config import settings
 from app.core.database import get_session
 from app.core.exceptions import (
     LLMError,
     TranscriptionAudioCorruptedError,
 )
+from app.models.integration_delivery import IntegrationDeliveryStatus
+from app.models.meeting import Meeting
 from app.models.meeting_status import IN_PROGRESS_STATUSES, MeetingStatus
+from app.models.user import User
 from app.repositories.audio_repository import AudioRepository
 from app.repositories.meeting_repository import MeetingRepository
 from app.repositories.summary_repository import SummaryRepository
@@ -28,21 +38,23 @@ from app.repositories.transcript_repository import (
 )
 from app.schemas.audio import AudioUploadResponse
 from app.schemas.meeting import (
+    GlobalTaskItemResponse,
     MeetingCreate,
+    MeetingExports,
+    MeetingExportStatus,
+    MeetingProcessOptions,
     MeetingProcessResponse,
     MeetingResponse,
+    MeetingSource,
+    MeetingStatsResponse,
     MeetingStatusResponse,
+    MeetingSummaryPreview,
+    MeetingTitleUpdate,
 )
 from app.schemas.summary import SummaryResponse
 from app.schemas.transcription import TranscriptResponse
 from app.services.audio_storage import AudioStorageService
-from app.services.diarization import (
-    DiarizationAssociationError,
-    DiarizationError,
-    DiarizationService,
-    PyannoteDiarizationProvider,
-)
-from app.services.llm.service import get_llm_service
+from app.services.llm.service import get_llm_service, resolve_user_llm_config
 from app.services.meeting_service import MeetingNotFoundError, MeetingService
 from app.services.summarization.service import create_summarization_service
 from app.services.summary_service import (
@@ -59,7 +71,7 @@ from app.services.transcription import (
 )
 from app.workers.meeting_job import enqueue_meeting_processing
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(get_current_user)])
 
 
 def get_meeting_repository(db: Session = Depends(get_session)) -> MeetingRepository:
@@ -90,10 +102,6 @@ def get_transcription_service() -> BaseSpeechToTextService:
     return get_speech_to_text_service()
 
 
-def get_diarization_service() -> DiarizationService:
-    return DiarizationService(PyannoteDiarizationProvider())
-
-
 def get_meeting_job_dispatcher() -> Callable[[int, BackgroundTasks | None], None]:
     return enqueue_meeting_processing
 
@@ -115,12 +123,22 @@ def get_summary_repository(db: Session = Depends(get_session)) -> SummaryReposit
 
 
 def get_summary_service(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
     meeting_repo: MeetingRepository = Depends(get_meeting_repository),
     transcript_repo: TranscriptRepository = Depends(get_transcript_repository),
     summary_repo: SummaryRepository = Depends(get_summary_repository),
 ) -> SummaryService:
     try:
-        llm = get_llm_service()
+        user_llm_cfg = resolve_user_llm_config(db, current_user.id)
+        if user_llm_cfg is not None:
+            llm = get_llm_service(
+                provider=user_llm_cfg["provider"],
+                model=user_llm_cfg["model"],
+                api_key=user_llm_cfg["api_key"],
+            )
+        else:
+            llm = get_llm_service()
     except LLMError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -144,6 +162,82 @@ def _mark_failed(
     )
 
 
+_SUMMARY_PREVIEW_LIMIT = 160
+_EXPORT_STATUS: dict[str, MeetingExportStatus] = {
+    IntegrationDeliveryStatus.SUCCESS.value: "synced",
+    IntegrationDeliveryStatus.FAILED.value: "failed",
+}
+
+
+def _readable_title(title: str) -> str:
+    filename = PureWindowsPath(title)
+    if filename.suffix.lower() not in settings.ALLOWED_AUDIO_EXTENSIONS:
+        return title
+    readable = re.sub(r"[_-]+", " ", filename.stem).strip()
+    return readable[:1].upper() + readable[1:] if readable else title
+
+
+def _short_summary(text: str | None) -> str | None:
+    clean = " ".join((text or "").split())
+    if len(clean) <= _SUMMARY_PREVIEW_LIMIT:
+        return clean or None
+    return clean[: _SUMMARY_PREVIEW_LIMIT - 1].rstrip() + "…"
+
+
+def _meeting_source(meeting: Meeting) -> MeetingSource:
+    source = (meeting.processing_options or {}).get("source")
+    return "recording" if source == "recording" else "upload"
+
+
+def _to_meeting_response(
+    meeting: Meeting, *, include_transcript: bool = True
+) -> MeetingResponse:
+    summary = meeting.summary
+    tasks_count = len(meeting.tasks)
+    exports = {
+        delivery.provider: _EXPORT_STATUS.get(delivery.status, "pending")
+        for delivery in meeting.integration_deliveries
+    }
+    transcript = (
+        TranscriptResponse.model_validate(meeting.transcript)
+        if include_transcript and meeting.transcript is not None
+        else None
+    )
+    return MeetingResponse(
+        id=meeting.id,
+        title=_readable_title(meeting.title),
+        status=meeting.status,
+        created_at=meeting.created_at,
+        updated_at=meeting.updated_at,
+        processing_started_at=meeting.processing_started_at,
+        processing_completed_at=meeting.processing_completed_at,
+        last_error=meeting.last_error,
+        audio=AudioUploadResponse.model_validate(meeting.audio)
+        if meeting.audio is not None
+        else None,
+        transcript=transcript,
+        summary=(
+            MeetingSummaryPreview(
+                objective=summary.objective,
+                summary=summary.summary,
+                tasks_count=tasks_count,
+            )
+            if summary is not None
+            else None
+        ),
+        duration_seconds=meeting.audio.duration_seconds if meeting.audio else None,
+        summary_preview=(
+            _short_summary(summary.summary) or _short_summary(summary.objective)
+            if summary is not None
+            else None
+        ),
+        tasks_count=tasks_count,
+        decisions_count=len(summary.decisions or []) if summary is not None else 0,
+        exports=MeetingExports.model_validate(exports),
+        source=_meeting_source(meeting),
+    )
+
+
 @router.post(
     "",
     response_model=MeetingResponse,
@@ -152,10 +246,11 @@ def _mark_failed(
 )
 def create_meeting(
     meeting_in: MeetingCreate,
+    current_user: User = Depends(get_current_user),
     meeting_service: MeetingService = Depends(get_meeting_service),
 ) -> MeetingResponse:
-    meeting = meeting_service.create(meeting_in)
-    return MeetingResponse.model_validate(meeting)
+    meeting = meeting_service.create(meeting_in, user_id=current_user.id)
+    return _to_meeting_response(meeting, include_transcript=False)
 
 
 @router.get(
@@ -164,10 +259,60 @@ def create_meeting(
     summary="Listar reuniões",
 )
 def list_meetings(
+    current_user: User = Depends(get_current_user),
     meeting_service: MeetingService = Depends(get_meeting_service),
 ) -> list[MeetingResponse]:
-    meetings = meeting_service.list_all()
-    return [MeetingResponse.model_validate(m) for m in meetings]
+    meetings = meeting_service.list_all(user_id=current_user.id)
+    return [_to_meeting_response(m, include_transcript=False) for m in meetings]
+
+
+@router.get(
+    "/stats",
+    response_model=MeetingStatsResponse,
+    summary="Indicadores agregados das reuniões do usuário",
+)
+def get_meeting_stats(
+    current_user: User = Depends(get_current_user),
+    meeting_repo: MeetingRepository = Depends(get_meeting_repository),
+) -> MeetingStatsResponse:
+    stats = meeting_repo.get_stats_by_user(current_user.id)
+    return MeetingStatsResponse(
+        total_meetings=stats["total_meetings"],
+        completed_meetings=stats["completed_meetings"],
+        processing_meetings=stats["processing_meetings"],
+        failed_meetings=stats["failed_meetings"],
+        total_audio_seconds=stats["total_audio_seconds"],
+        total_tasks=stats["total_tasks"],
+        recent_meetings=[
+            _to_meeting_response(m, include_transcript=False)
+            for m in stats["recent_meetings"]
+        ],
+    )
+
+
+@router.get(
+    "/tasks",
+    response_model=list[GlobalTaskItemResponse],
+    summary="Listar todas as tarefas extraídas das reuniões do usuário",
+)
+def list_user_tasks(
+    current_user: User = Depends(get_current_user),
+    meeting_repo: MeetingRepository = Depends(get_meeting_repository),
+) -> list[GlobalTaskItemResponse]:
+    rows = meeting_repo.list_tasks_by_user(current_user.id)
+    return [
+        GlobalTaskItemResponse(
+            id=task.id,
+            meeting_id=task.meeting_id,
+            meeting_title=_readable_title(meeting_title),
+            meeting_status=meeting_status,
+            description=task.description,
+            responsible=task.responsible,
+            deadline=task.deadline,
+            created_at=task.created_at,
+        )
+        for task, meeting_title, meeting_status in rows
+    ]
 
 
 @router.get(
@@ -177,17 +322,74 @@ def list_meetings(
 )
 def get_meeting(
     meeting_id: int,
+    current_user: User = Depends(get_current_user),
     meeting_service: MeetingService = Depends(get_meeting_service),
 ) -> MeetingResponse:
     validate_meeting_id(meeting_id)
     try:
-        meeting = meeting_service.get_by_id(meeting_id)
+        meeting = meeting_service.get_by_id(meeting_id, user_id=current_user.id)
     except MeetingNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Reunião com ID {meeting_id} não encontrada.",
         )
-    return MeetingResponse.model_validate(meeting)
+    return _to_meeting_response(meeting, include_transcript=True)
+
+
+@router.patch(
+    "/{meeting_id}",
+    response_model=MeetingResponse,
+    summary="Renomear reunião",
+)
+def rename_meeting(
+    meeting_id: int,
+    payload: MeetingTitleUpdate,
+    current_user: User = Depends(get_current_user),
+    meeting_repo: MeetingRepository = Depends(get_meeting_repository),
+) -> MeetingResponse:
+    validate_meeting_id(meeting_id)
+    meeting = meeting_repo.get_by_id_and_user(meeting_id, current_user.id)
+    if meeting is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Reunião com ID {meeting_id} não encontrada.",
+        )
+    meeting_repo.rename(meeting, payload.title)
+    return _to_meeting_response(meeting, include_transcript=False)
+
+
+@router.delete(
+    "/{meeting_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    summary="Excluir reunião e seu áudio",
+)
+def delete_meeting(
+    meeting_id: int,
+    current_user: User = Depends(get_current_user),
+    meeting_repo: MeetingRepository = Depends(get_meeting_repository),
+    storage_service: AudioStorageService = Depends(get_audio_storage_service),
+) -> Response:
+    validate_meeting_id(meeting_id)
+    meeting = meeting_repo.get_by_id_and_user(meeting_id, current_user.id)
+    if meeting is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Reunião com ID {meeting_id} não encontrada.",
+        )
+    if meeting.status in IN_PROGRESS_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Não é possível excluir uma reunião enquanto ela está em processamento."
+            ),
+        )
+
+    audio_path = meeting.audio.file_path if meeting.audio is not None else None
+    meeting_repo.delete(meeting)
+    if audio_path:
+        storage_service.delete_file(audio_path)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(
@@ -213,13 +415,14 @@ def get_meeting(
 def upload_audio(
     meeting_id: int,
     file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
     meeting_repo: MeetingRepository = Depends(get_meeting_repository),
     audio_repo: AudioRepository = Depends(get_audio_repository),
     transcript_repo: TranscriptRepository = Depends(get_transcript_repository),
     storage_service: AudioStorageService = Depends(get_audio_storage_service),
 ) -> AudioUploadResponse:
     validate_meeting_id(meeting_id)
-    meeting = meeting_repo.get_by_id(meeting_id)
+    meeting = meeting_repo.get_by_id_and_user(meeting_id, current_user.id)
     if not meeting:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -250,6 +453,9 @@ def upload_audio(
             file=file,
         )
     )
+    duration_seconds = storage_service.extract_audio_duration(
+        storage_service.get_file_path(relative_path)
+    )
 
     try:
         audio_record = audio_repo.save_audio_metadata(
@@ -259,6 +465,7 @@ def upload_audio(
             file_path=relative_path,
             content_type=resolved_content_type,
             file_size_bytes=total_bytes,
+            duration_seconds=duration_seconds,
         )
 
         # Se já existia transcrição para o áudio anterior, invalida/limpa
@@ -286,6 +493,7 @@ def upload_audio(
         original_filename=audio_record.original_filename,
         content_type=audio_record.content_type,
         file_size_bytes=audio_record.file_size_bytes,
+        duration_seconds=audio_record.duration_seconds,
         file_path=audio_record.file_path,
         uploaded_at=audio_record.created_at,
     )
@@ -298,11 +506,12 @@ def upload_audio(
 )
 def get_audio_metadata(
     meeting_id: int,
+    current_user: User = Depends(get_current_user),
     meeting_repo: MeetingRepository = Depends(get_meeting_repository),
     audio_repo: AudioRepository = Depends(get_audio_repository),
 ) -> AudioUploadResponse:
     validate_meeting_id(meeting_id)
-    meeting = meeting_repo.get_by_id(meeting_id)
+    meeting = meeting_repo.get_by_id_and_user(meeting_id, current_user.id)
     if not meeting:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -322,8 +531,100 @@ def get_audio_metadata(
         original_filename=audio_record.original_filename,
         content_type=audio_record.content_type,
         file_size_bytes=audio_record.file_size_bytes,
+        duration_seconds=audio_record.duration_seconds,
         file_path=audio_record.file_path,
         uploaded_at=audio_record.created_at,
+    )
+
+
+_RANGE_HEADER_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
+
+
+def _iter_file_range(path, start: int, end: int, chunk_size: int = 64 * 1024):
+    remaining = end - start + 1
+    with open(path, "rb") as fh:
+        fh.seek(start)
+        while remaining > 0:
+            data = fh.read(min(chunk_size, remaining))
+            if not data:
+                break
+            remaining -= len(data)
+            yield data
+
+
+@router.get(
+    "/{meeting_id}/audio/file",
+    summary="Baixar ou reproduzir o arquivo de áudio da reunião",
+)
+def download_audio_file(
+    meeting_id: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    meeting_repo: MeetingRepository = Depends(get_meeting_repository),
+    audio_repo: AudioRepository = Depends(get_audio_repository),
+    storage_service: AudioStorageService = Depends(get_audio_storage_service),
+) -> Response:
+    validate_meeting_id(meeting_id)
+    meeting = meeting_repo.get_by_id_and_user(meeting_id, current_user.id)
+    if not meeting:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Reunião com ID {meeting_id} não encontrada.",
+        )
+
+    audio_record = audio_repo.get_by_meeting_id(meeting_id)
+    if not audio_record or not storage_service.file_exists(audio_record.file_path):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=(
+                f"Arquivo de áudio não encontrado para a reunião com ID {meeting_id}."
+            ),
+        )
+
+    file_path = storage_service.get_file_path(audio_record.file_path)
+    storage_service.ensure_seekable_webm(file_path)
+    file_size = file_path.stat().st_size
+    range_header = request.headers.get("range")
+
+    if range_header and file_size > 0:
+        match = _RANGE_HEADER_RE.match(range_header.strip())
+        if not match or (not match.group(1) and not match.group(2)):
+            return Response(
+                status_code=status.HTTP_416_RANGE_NOT_SATISFIABLE,
+                headers={"Content-Range": f"bytes */{file_size}"},
+            )
+        start_str, end_str = match.group(1), match.group(2)
+        if start_str:
+            start = int(start_str)
+            end = int(end_str) if end_str else file_size - 1
+        else:
+            suffix_len = int(end_str)
+            start = max(0, file_size - suffix_len)
+            end = file_size - 1
+
+        if start >= file_size or end < start:
+            return Response(
+                status_code=status.HTTP_416_RANGE_NOT_SATISFIABLE,
+                headers={"Content-Range": f"bytes */{file_size}"},
+            )
+        end = min(end, file_size - 1)
+        content_length = end - start + 1
+        return StreamingResponse(
+            _iter_file_range(file_path, start, end),
+            status_code=status.HTTP_206_PARTIAL_CONTENT,
+            media_type=audio_record.content_type,
+            headers={
+                "Content-Range": f"bytes {start}-{end}/{file_size}",
+                "Accept-Ranges": "bytes",
+                "Content-Length": str(content_length),
+            },
+        )
+
+    return FileResponse(
+        path=file_path,
+        media_type=audio_record.content_type,
+        filename=audio_record.original_filename,
+        headers={"Accept-Ranges": "bytes"},
     )
 
 
@@ -340,6 +641,7 @@ def get_audio_metadata(
 def transcribe_meeting(
     meeting_id: int,
     db: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
     meeting_repo: MeetingRepository = Depends(get_meeting_repository),
     audio_repo: AudioRepository = Depends(get_audio_repository),
     transcript_repo: TranscriptRepository = Depends(get_transcript_repository),
@@ -347,7 +649,7 @@ def transcribe_meeting(
     stt_service: BaseSpeechToTextService = Depends(get_transcription_service),
 ) -> TranscriptResponse:
     validate_meeting_id(meeting_id)
-    meeting = meeting_repo.get_by_id(meeting_id)
+    meeting = meeting_repo.get_by_id_and_user(meeting_id, current_user.id)
     if not meeting:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -486,96 +788,7 @@ def transcribe_meeting(
     return TranscriptResponse.model_validate(transcript)
 
 
-# Rota de diarização do áudio da reunião.
-@router.post(
-    "/{meeting_id}/diarize",
-    response_model=TranscriptResponse,
-    status_code=status.HTTP_200_OK,
-    summary="Identificar locutores na transcrição da reunião",
-    description=(
-        "Executa a diarização do áudio da reunião e associa os locutores aos "
-        "segmentos já transcritos."
-    ),
-)
-def diarize_meeting(
-    meeting_id: int,
-    meeting_repo: MeetingRepository = Depends(get_meeting_repository),
-    audio_repo: AudioRepository = Depends(get_audio_repository),
-    transcript_repo: TranscriptRepository = Depends(get_transcript_repository),
-    storage_service: AudioStorageService = Depends(get_audio_storage_service),
-    diarization_service: DiarizationService = Depends(get_diarization_service),
-) -> TranscriptResponse:
-    validate_meeting_id(meeting_id)
-    meeting = meeting_repo.get_by_id(meeting_id)
-
-    # trata erros de reunião inexistente, áudio ausente ou transcrição não realizada
-    if not meeting:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Reunião com ID {meeting_id} não encontrada.",
-        )
-
-    if MeetingStatus(meeting.status) in IN_PROGRESS_STATUSES:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                "Não é possível executar a diarização enquanto a reunião "
-                "estiver em transcrição ou processamento."
-            ),
-        )
-
-    audio_record = audio_repo.get_by_meeting_id(meeting_id)
-    if not audio_record or not storage_service.file_exists(audio_record.file_path):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=(
-                f"Arquivo de áudio não encontrado para a reunião com ID {meeting_id}."
-            ),
-        )
-
-    transcript = transcript_repo.get_by_meeting_id(meeting_id)
-    if not transcript:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A reunião precisa ser transcrita antes da diarização.",
-        )
-
-    # trata erros de audio ausente no armazenamento ou falha no serviço de diarização
-    audio_file_path = storage_service.get_file_path(audio_record.file_path)
-    try:
-        diarization_segments = diarization_service.diarize(audio_file_path)
-    except FileNotFoundError:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Arquivo de áudio não encontrado no armazenamento.",
-        ) from None
-    except DiarizationError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Falha no serviço de diarização: {exc}",
-        ) from exc
-
-    try:
-        updated_transcript = transcript_repo.apply_diarization(
-            transcript,
-            diarization_segments,
-        )
-    except DiarizationAssociationError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=str(exc),
-        ) from exc
-    except SQLAlchemyError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Falha ao persistir a diarização.",
-        ) from exc
-
-    # retorna a transcrição atualizada com locutores associados aos segmentos
-    return TranscriptResponse.model_validate(updated_transcript)
-
-
-# rota para obter a transcrição completa da reunião, incluindo segmentos e locutores
+# rota para obter a transcrição completa da reunião, incluindo segmentos
 @router.get(
     "/{meeting_id}/transcript",
     response_model=TranscriptResponse,
@@ -583,11 +796,12 @@ def diarize_meeting(
 )
 def get_meeting_transcript(
     meeting_id: int,
+    current_user: User = Depends(get_current_user),
     meeting_repo: MeetingRepository = Depends(get_meeting_repository),
     transcript_repo: TranscriptRepository = Depends(get_transcript_repository),
 ) -> TranscriptResponse:
     validate_meeting_id(meeting_id)
-    meeting = meeting_repo.get_by_id(meeting_id)
+    meeting = meeting_repo.get_by_id_and_user(meeting_id, current_user.id)
 
     # trata erros de reunião inexistente ou transcrição não realizada
     if not meeting:
@@ -619,15 +833,15 @@ def get_meeting_transcript(
 def process_meeting_async(
     meeting_id: int,
     background_tasks: BackgroundTasks,
+    options: MeetingProcessOptions | None = Body(default=None),
+    current_user: User = Depends(get_current_user),
     meeting_repo: MeetingRepository = Depends(get_meeting_repository),
     audio_repo: AudioRepository = Depends(get_audio_repository),
     storage_service: AudioStorageService = Depends(get_audio_storage_service),
-    job_dispatcher: Callable[[int, BackgroundTasks | None], None] = Depends(
-        get_meeting_job_dispatcher
-    ),
+    job_dispatcher: Callable[..., None] = Depends(get_meeting_job_dispatcher),
 ) -> MeetingProcessResponse:
     validate_meeting_id(meeting_id)
-    meeting = meeting_repo.get_by_id(meeting_id)
+    meeting = meeting_repo.get_by_id_and_user(meeting_id, current_user.id)
 
     if not meeting:
         raise HTTPException(
@@ -657,8 +871,19 @@ def process_meeting_async(
             detail=f"A reunião com ID {meeting_id} já está em processamento.",
         )
 
+    options_dict = options.model_dump(exclude_none=True) if options else {}
+    stored_source = (meeting.processing_options or {}).get("source")
+    if stored_source in ("recording", "upload"):
+        options_dict.setdefault("source", stored_source)
+    meeting.processing_options = options_dict or None
+    meeting_repo.db.add(meeting)
+    meeting_repo.db.commit()
+
     try:
-        job_dispatcher(meeting_id, background_tasks)
+        if options_dict:
+            job_dispatcher(meeting_id, background_tasks, options=options_dict)
+        else:
+            job_dispatcher(meeting_id, background_tasks)
     except Exception as exc:
         MeetingService(meeting_repo).update_status(meeting_id, previous_status)
         raise HTTPException(
@@ -685,9 +910,17 @@ def process_meeting_async(
 )
 def create_summary(
     meeting_id: int,
+    current_user: User = Depends(get_current_user),
+    meeting_repo: MeetingRepository = Depends(get_meeting_repository),
     summary_service: SummaryService = Depends(get_summary_service),
 ) -> SummaryResponse:
     validate_meeting_id(meeting_id)
+    meeting = meeting_repo.get_by_id_and_user(meeting_id, current_user.id)
+    if not meeting:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Reunião com ID {meeting_id} não encontrada.",
+        )
     try:
         return summary_service.generate_and_persist(meeting_id)
     except SummaryMeetingNotFoundError:
@@ -722,21 +955,22 @@ def create_summary(
 )
 def get_summary(
     meeting_id: int,
+    current_user: User = Depends(get_current_user),
     meeting_repo: MeetingRepository = Depends(get_meeting_repository),
     summary_repo: SummaryRepository = Depends(get_summary_repository),
 ) -> SummaryResponse:
     validate_meeting_id(meeting_id)
 
-    summary = summary_repo.get_by_meeting_id(meeting_id)
-    if summary is not None:
-        return SummaryResponse.model_validate(summary)
-
-    meeting = meeting_repo.get_by_id(meeting_id)
+    meeting = meeting_repo.get_by_id_and_user(meeting_id, current_user.id)
     if meeting is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Reunião com ID {meeting_id} não encontrada.",
         )
+
+    summary = summary_repo.get_by_meeting_id(meeting_id)
+    if summary is not None:
+        return SummaryResponse.model_validate(summary)
 
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
@@ -763,12 +997,13 @@ def get_summary(
 def retry_meeting(
     meeting_id: int,
     background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
     meeting_repo: MeetingRepository = Depends(get_meeting_repository),
     audio_repo: AudioRepository = Depends(get_audio_repository),
     storage_service: AudioStorageService = Depends(get_audio_storage_service),
 ) -> MeetingResponse:
     validate_meeting_id(meeting_id)
-    meeting = meeting_repo.get_by_id(meeting_id)
+    meeting = meeting_repo.get_by_id_and_user(meeting_id, current_user.id)
     if not meeting:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -814,8 +1049,13 @@ def retry_meeting(
         )
 
     MeetingService(meeting_repo).update_status(meeting_id, MeetingStatus.PROCESSING)
-    enqueue_meeting_processing(meeting_id, background_tasks)
-    return MeetingResponse.model_validate(meeting)
+    if meeting.processing_options:
+        enqueue_meeting_processing(
+            meeting_id, background_tasks, options=meeting.processing_options
+        )
+    else:
+        enqueue_meeting_processing(meeting_id, background_tasks)
+    return _to_meeting_response(meeting)
 
 
 @router.get(
@@ -825,11 +1065,12 @@ def retry_meeting(
 )
 def get_meeting_status(
     meeting_id: int,
+    current_user: User = Depends(get_current_user),
     meeting_service: MeetingService = Depends(get_meeting_service),
 ) -> MeetingStatusResponse:
     validate_meeting_id(meeting_id)
     try:
-        meeting = meeting_service.get_by_id(meeting_id)
+        meeting = meeting_service.get_by_id(meeting_id, user_id=current_user.id)
     except MeetingNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

@@ -130,48 +130,7 @@ class TranscriptionProviderError(TranscriptionError, RecoverableError):
 
 
 # =====================================================================
-# 2. Diarization (Pyannote)
-# =====================================================================
-class DiarizationError(ApplicationError):
-    """Erro base para operações do serviço de diarização de locutores."""
-
-    is_retryable: bool = False
-
-
-class DiarizationConfigurationError(DiarizationError, DefinitiveError):
-    """Configuração necessária para diarização ausente ou inválida (ex: HF token)."""
-
-    is_retryable: bool = False
-
-
-class DiarizationAudioNotFoundError(
-    DiarizationError, DefinitiveError, FileNotFoundError
-):
-    """Arquivo de áudio não encontrado para execução da diarização."""
-
-    is_retryable: bool = False
-
-
-class DiarizationEmptyResponseError(DiarizationError, DefinitiveError):
-    """O provedor de diarização não retornou nenhum segmento de locução."""
-
-    is_retryable: bool = False
-
-
-class DiarizationAssociationError(DiarizationError, DefinitiveError):
-    """Falha ao associar locutores identificados aos segmentos de transcrição."""
-
-    is_retryable: bool = False
-
-
-class DiarizationProviderError(DiarizationError, DefinitiveError):
-    """Falha durante a execução interna do pipeline ou modelo de diarização."""
-
-    is_retryable: bool = False
-
-
-# =====================================================================
-# 3. LLM (Large Language Models)
+# 2. LLM (Large Language Models)
 # =====================================================================
 class LLMError(ApplicationError):
     """Erro base para qualquer falha do serviço de LLM."""
@@ -364,7 +323,34 @@ class TaskExtractionLLMFailureError(TaskExtractionError, RecoverableError):
 
 
 # =====================================================================
-# 6. Constantes e Classificação de Falhas (Recoverable vs Definitive)
+# 6. Authentication
+# =====================================================================
+class AuthenticationError(DefinitiveError):
+    """Erro base para falhas de autenticação."""
+
+
+class InvalidGoogleTokenError(AuthenticationError):
+    """Token de autenticação do Google inválido, malformado ou expirado."""
+
+
+class InvalidSessionTokenError(AuthenticationError):
+    """Token de sessão interna da aplicação inválido, expirado ou revogado."""
+
+
+class InvalidCredentialsError(AuthenticationError):
+    """Credenciais inválidas (e-mail ou senha incorretos)."""
+
+
+class UserAlreadyExistsError(EntityConflictError):
+    """Já existe um usuário cadastrado com este e-mail."""
+
+
+class GoogleAccountPasswordMissingError(AuthenticationError):
+    """Esta conta foi cadastrada via Google e não possui senha de acesso."""
+
+
+# =====================================================================
+# 7. Constantes e Classificação de Falhas (Recoverable vs Definitive)
 # =====================================================================
 RECOVERABLE_HTTP_STATUS_CODES: frozenset[int] = frozenset({429, 502, 503, 504})
 DEFINITIVE_HTTP_STATUS_CODES: frozenset[int] = frozenset(

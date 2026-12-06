@@ -8,7 +8,6 @@ from unittest.mock import MagicMock
 import pytest
 from app.api.v1.meetings import (
     get_audio_storage_service,
-    get_diarization_service,
     get_meeting_job_dispatcher,
     get_transcription_service,
 )
@@ -19,7 +18,6 @@ from app.repositories.meeting_repository import MeetingRepository
 from app.repositories.transcript_repository import TranscriptRepository
 from app.services.audio_storage import AudioStorageService
 from app.services.chunking import ChunkingService
-from app.services.diarization import DiarizationSegment
 from app.services.meeting_service import (
     InvalidMeetingTransitionError,
     MeetingService,
@@ -68,20 +66,19 @@ class FakeLLM:
         return self.response or ""
 
 
-def _noop_dispatcher(_meeting_id: int, _background_tasks=None) -> None:
+def _noop_dispatcher(_meeting_id: int, _background_tasks=None, **_options) -> None:
     return None
 
 
 @pytest.fixture(autouse=True)
 def storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Isola storage, STT, diarização, dispatcher e LLM para todos os testes."""
+    """Isola storage, STT, dispatcher e LLM para todos os testes."""
     audio_storage = AudioStorageService(base_storage_path=tmp_path)
 
     app.dependency_overrides[get_audio_storage_service] = lambda: audio_storage
     app.dependency_overrides[get_transcription_service] = lambda: (
         MockSpeechToTextService()
     )
-    app.dependency_overrides[get_diarization_service] = lambda: MagicMock()
     app.dependency_overrides[get_meeting_job_dispatcher] = lambda: _noop_dispatcher
     monkeypatch.setattr(
         "app.api.v1.meetings.get_llm_service",
@@ -93,7 +90,6 @@ def storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     for dependency in (
         get_audio_storage_service,
         get_transcription_service,
-        get_diarization_service,
         get_meeting_job_dispatcher,
     ):
         app.dependency_overrides.pop(dependency, None)
@@ -102,16 +98,18 @@ def storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 # Helpers
 
 
-def _create_meeting(client: TestClient, title: str = "Reunião de status") -> int:
-    response = client.post("/meetings", json={"title": title})
+def _create_meeting(
+    client: TestClient, title: str = "Reunião de status", *, source: str | None = None
+) -> int:
+    response = client.post("/meetings", json={"title": title, "source": source})
     assert response.status_code == 201
     return response.json()["id"]
 
 
 def _create_meeting_with_audio(
-    client: TestClient, title: str = "Reunião de status"
+    client: TestClient, title: str = "Reunião de status", *, source: str | None = None
 ) -> int:
-    meeting_id = _create_meeting(client, title)
+    meeting_id = _create_meeting(client, title, source=source)
     response = client.post(
         f"/meetings/{meeting_id}/audio",
         files={"file": ("audio.mp3", io.BytesIO(b"audio-bytes"), "audio/mpeg")},
@@ -160,7 +158,6 @@ def _run_worker(
     audio_storage: AudioStorageService,
     meeting_id: int,
     stt_service: MagicMock,
-    diarization_service: MagicMock,
 ) -> None:
     def build_processor(session: Session) -> MeetingProcessor:
         return MeetingProcessor(
@@ -168,7 +165,6 @@ def _run_worker(
             transcript_repository=TranscriptRepository(session),
             audio_storage_service=audio_storage,
             speech_to_text_service=stt_service,
-            diarization_service=diarization_service,
             chunking_service=ChunkingService(),
         )
 
@@ -239,6 +235,30 @@ def test_process_reserves_processing_state_and_start_time(
     assert row.processing_completed_at is None
 
 
+def test_recording_source_survives_processing_without_source(
+    client: TestClient, db_session: Session
+) -> None:
+    meeting_id = _create_meeting_with_audio(client, source="recording")
+    assert client.get(f"/meetings/{meeting_id}").json()["source"] == "recording"
+
+    response = client.post(f"/meetings/{meeting_id}/process", json={"language": "pt"})
+
+    assert response.status_code == 202
+    meeting = db_session.get(Meeting, meeting_id)
+    assert meeting is not None
+    assert meeting.processing_options == {"source": "recording", "language": "pt"}
+    assert client.get(f"/meetings/{meeting_id}").json()["source"] == "recording"
+
+
+def test_process_persists_source_for_existing_meeting(client: TestClient) -> None:
+    meeting_id = _create_meeting_with_audio(client)
+    assert client.post(
+        f"/meetings/{meeting_id}/process", json={"source": "recording"}
+    ).status_code == 202
+
+    assert client.get(f"/meetings/{meeting_id}").json()["source"] == "recording"
+
+
 def test_status_is_processing_while_worker_runs_and_completed_after(
     client: TestClient, db_session: Session, storage: AudioStorageService
 ) -> None:
@@ -251,19 +271,13 @@ def test_status_is_processing_while_worker_runs_and_completed_after(
         observed.append(MeetingStatus(_persisted(db_session, meeting_id).status).value)
         return _transcription()
 
-    def fake_diarize(*_args, **_kwargs) -> list[DiarizationSegment]:
-        observed.append(MeetingStatus(_persisted(db_session, meeting_id).status).value)
-        return [DiarizationSegment(speaker="SPEAKER_00", start_time=0.0, end_time=6.0)]
-
     stt_service = MagicMock()
     stt_service.transcribe.side_effect = fake_transcribe
-    diarization_service = MagicMock()
-    diarization_service.diarize.side_effect = fake_diarize
 
-    _run_worker(db_session, storage, meeting_id, stt_service, diarization_service)
+    _run_worker(db_session, storage, meeting_id, stt_service)
 
     # Durante toda a execução do pipeline o estado permanece PROCESSING
-    assert observed == ["processing", "processing"]
+    assert observed == ["processing"]
 
     row = _persisted(db_session, meeting_id)
     assert MeetingStatus(row.status) == MeetingStatus.COMPLETED
@@ -283,7 +297,7 @@ def test_worker_failure_persists_failed_status_and_last_error(
     stt_service.transcribe.side_effect = RuntimeError("STT indisponível")
 
     with pytest.raises(RuntimeError, match="STT indisponível"):
-        _run_worker(db_session, storage, meeting_id, stt_service, MagicMock())
+        _run_worker(db_session, storage, meeting_id, stt_service)
 
     row = _persisted(db_session, meeting_id)
     assert MeetingStatus(row.status) == MeetingStatus.FAILED
@@ -305,7 +319,7 @@ def test_new_attempt_after_failure_clears_previous_error(
     stt_service = MagicMock()
     stt_service.transcribe.side_effect = RuntimeError("falha temporária")
     with pytest.raises(RuntimeError):
-        _run_worker(db_session, storage, meeting_id, stt_service, MagicMock())
+        _run_worker(db_session, storage, meeting_id, stt_service)
     assert _get_status(client, meeting_id)["status"] == "failed"
 
     # Nova tentativa a partir de FAILED
@@ -409,7 +423,7 @@ def test_invalid_transition_through_api_returns_409(
 # Processamento duplicado / simultâneo
 
 
-@pytest.mark.parametrize("action", ["transcribe", "diarize", "summary", "process"])
+@pytest.mark.parametrize("action", ["transcribe", "summary", "process"])
 def test_actions_are_rejected_while_meeting_is_processing(
     client: TestClient, action: str
 ) -> None:

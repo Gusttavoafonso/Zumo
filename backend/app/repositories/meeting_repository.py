@@ -1,12 +1,35 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
+from app.models.audio_file import AudioFile
 from app.models.meeting import Meeting
-from app.models.meeting_status import MeetingStatus
+from app.models.meeting_status import IN_PROGRESS_STATUSES, MeetingStatus
+from app.models.task import Task
 from app.models.transcript import Transcript
+
+
+def _meeting_card_options():
+    return (
+        selectinload(Meeting.audio),
+        selectinload(Meeting.summary),
+        selectinload(Meeting.tasks),
+        selectinload(Meeting.integration_deliveries),
+    )
+
+
+def _meeting_list_order():
+    return (
+        case(
+            (Meeting.status.in_(IN_PROGRESS_STATUSES), 0),
+            (Meeting.status == MeetingStatus.FAILED, 1),
+            else_=2,
+        ),
+        Meeting.created_at.desc(),
+        Meeting.id.desc(),
+    )
 
 
 class MeetingRepository:
@@ -24,16 +47,125 @@ class MeetingRepository:
         )
         return self.db.scalars(statement).first()
 
+    def get_by_id_and_user(self, meeting_id: int, user_id: int) -> Meeting | None:
+        statement = (
+            select(Meeting)
+            .where(
+                Meeting.id == meeting_id,
+                Meeting.user_id == user_id,
+            )
+            .options(
+                *_meeting_card_options(),
+                selectinload(Meeting.transcript).selectinload(Transcript.segments),
+            )
+        )
+        return self.db.scalars(statement).first()
+
     def list_all(self) -> list[Meeting]:
         statement = (
             select(Meeting)
             .options(
-                selectinload(Meeting.audio),
+                *_meeting_card_options(),
                 selectinload(Meeting.transcript).selectinload(Transcript.segments),
             )
-            .order_by(Meeting.created_at.desc())
+            .order_by(*_meeting_list_order())
         )
         return list(self.db.scalars(statement).all())
+
+    def list_by_user(self, user_id: int) -> list[Meeting]:
+        statement = (
+            select(Meeting)
+            .where(Meeting.user_id == user_id)
+            .options(*_meeting_card_options())
+            .order_by(*_meeting_list_order())
+        )
+        return list(self.db.scalars(statement).all())
+
+    def rename(self, meeting: Meeting, title: str) -> None:
+        meeting.title = title
+        self.db.commit()
+
+    def delete(self, meeting: Meeting) -> None:
+        self.db.delete(meeting)
+        self.db.commit()
+
+    def get_stats_by_user(self, user_id: int) -> dict:
+        in_progress_values = [s.value for s in IN_PROGRESS_STATUSES]
+        counts_row = self.db.execute(
+            select(
+                func.count(Meeting.id),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (Meeting.status == MeetingStatus.COMPLETED, 1),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (Meeting.status.in_(in_progress_values), 1),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (Meeting.status == MeetingStatus.FAILED, 1),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ),
+            ).where(Meeting.user_id == user_id)
+        ).one()
+
+        total_audio_seconds = self.db.scalar(
+            select(func.coalesce(func.sum(AudioFile.duration_seconds), 0.0))
+            .join(Meeting, AudioFile.meeting_id == Meeting.id)
+            .where(Meeting.user_id == user_id)
+        )
+        total_tasks = self.db.scalar(
+            select(func.count(Task.id))
+            .join(Meeting, Task.meeting_id == Meeting.id)
+            .where(Meeting.user_id == user_id)
+        )
+        recent_meetings = list(
+            self.db.scalars(
+                select(Meeting)
+                .where(Meeting.user_id == user_id)
+                .options(*_meeting_card_options())
+                .order_by(*_meeting_list_order())
+                .limit(5)
+            ).all()
+        )
+        return {
+            "total_meetings": int(counts_row[0] or 0),
+            "completed_meetings": int(counts_row[1] or 0),
+            "processing_meetings": int(counts_row[2] or 0),
+            "failed_meetings": int(counts_row[3] or 0),
+            "total_audio_seconds": float(total_audio_seconds or 0.0),
+            "total_tasks": int(total_tasks or 0),
+            "recent_meetings": recent_meetings,
+        }
+
+    def list_tasks_by_user(self, user_id: int) -> list[tuple[Task, str, MeetingStatus]]:
+        stmt = (
+            select(Task, Meeting.title, Meeting.status)
+            .join(Meeting, Task.meeting_id == Meeting.id)
+            .where(Meeting.user_id == user_id)
+            .order_by(
+                Meeting.created_at.desc(),
+                Meeting.id.desc(),
+                Task.position.asc(),
+                Task.id.asc(),
+            )
+        )
+        return [(row[0], row[1], row[2]) for row in self.db.execute(stmt).all()]
 
     def create(
         self,
@@ -42,6 +174,7 @@ class MeetingRepository:
         meeting: Meeting | None = None,
         title: str | None = None,
         status: str | MeetingStatus = MeetingStatus.RECEIVED,
+        user_id: int | None = None,
     ) -> Meeting:
         if isinstance(meeting_or_title, Meeting):
             target = meeting_or_title
@@ -53,6 +186,9 @@ class MeetingRepository:
             target = Meeting(title=title, status=status)
         else:
             raise ValueError("Either a Meeting instance or title must be provided.")
+
+        if user_id is not None and target.user_id is None:
+            target.user_id = user_id
 
         self.db.add(target)
         self.db.commit()
